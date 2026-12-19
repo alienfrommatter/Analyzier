@@ -73,7 +73,12 @@ export function present(report: Report, plan: Plan, extra: Record<string, unknow
     why_not_higher: (report.caps ?? []).map((c) => c.reason),
     website_could_be_opened: Boolean(report.reachable),
     warning_hacked: Boolean(report.flagged_hacked),
-    areas: Object.fromEntries(Object.entries(report.areas ?? {}).map(([k, a]) => [k, { ...a, status: areaStatus(a.percent) }])),
+    // Fixed order: jsonb in PostgreSQL does not keep key order.
+    areas: Object.fromEntries(
+      Object.keys(AREAS)
+        .filter((k) => report.areas?.[k])
+        .map((k) => [k, { ...report.areas[k], status: areaStatus(report.areas[k].percent) }]),
+    ),
     problem_counts: {
       fix_now: report.counts?.critical ?? 0,
       important: report.counts?.high ?? 0,

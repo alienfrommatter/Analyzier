@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { present, widget, watchSummary, UPGRADE_MESSAGE } from "@/lib/service/presenter";
 import type { Report } from "@/lib/grader/types";
+import { AREAS } from "@/lib/grader/checks";
 import { goodSite, services } from "./helpers";
 
 const B = "https://example.co.za";
@@ -124,6 +125,14 @@ describe("what clients see", () => {
     }
     expect(out.locked.message).toBe(UPGRADE_MESSAGE);
     expect(out.by_page).toBeUndefined();
+  });
+
+  it("areas always come in the same order, even after a database round trip", async () => {
+    const r = await report();
+    const shuffled = { ...r, areas: Object.fromEntries(Object.entries(r.areas).reverse()) };
+    const out = present(shuffled, "free") as Record<string, any>;
+    expect(Object.keys(out.areas)[0]).toBe("speed");
+    expect(Object.keys(out.areas)).toEqual(Object.keys(AREAS));
   });
 
   it("paid: what is wrong, how to fix it, page by page with the home page first", async () => {
