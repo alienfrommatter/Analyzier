@@ -1,0 +1,43 @@
+/**
+ * Environment settings, checked once with zod. A missing or malformed value
+ * stops start-up with a clear message instead of failing later.
+ * Security: server-only; values never reach the browser. See .env.example.
+ */
+import "server-only";
+import { z } from "zod";
+
+const list = (fallback: string) =>
+  z.string().default(fallback).transform((s) => s.split(",").map((x) => x.trim()).filter(Boolean));
+
+const schema = z.object({
+  DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
+  CORE_AUTH_URL: z.string().url(),
+  /** Expected token issuer; checked when the token carries one. */
+  CORE_ISSUER: z.string().optional(),
+  PAGESPEED_API_KEY: z.string().default(""),
+  GRADER_FREE_SCAN_LIMIT: z.coerce.number().int().min(1).default(10),
+  GRADER_FREE_SCAN_PERIOD: z.enum(["lifetime", "month"]).default("lifetime"),
+  GRADER_PORTAL_PAID_PACKAGES: list("business,business-plus,business-pro,ecosystem,full-service"),
+  CLIENT_PORTAL_WEBHOOK_URL: z.string().default(""),
+  ANALYZER_PORTAL_TOKEN: z.string().default(""),
+  /** Browser origins allowed to call the public scanner API (e.g. the analyzer-dashboard). */
+  PUBLIC_ALLOWED_ORIGINS: list(""),
+  /** Secret for hashing guest IP addresses (never stored in plain form). */
+  GUEST_HASH_SECRET: z.string().min(16, "GUEST_HASH_SECRET must be at least 16 characters"),
+  /** Trust X-Forwarded-For only behind a known reverse proxy. */
+  TRUST_PROXY: z.enum(["0", "1"]).default("0").transform((v) => v === "1"),
+});
+
+export type Config = z.infer<typeof schema>;
+let cached: Config | null = null;
+
+export function config(): Config {
+  if (!cached) {
+    const parsed = schema.safeParse(process.env);
+    if (!parsed.success) {
+      throw new Error("Analyzer configuration is invalid: " + parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
+    }
+    cached = parsed.data;
+  }
+  return cached;
+}

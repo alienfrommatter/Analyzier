@@ -1,0 +1,272 @@
+/**
+ * All database reads/writes for website grading: accounts (and their plan),
+ * sites, scans, Website Watch and watch alerts.
+ *
+ * Called by: plans.ts, scan-service.ts, watch-service.ts, api/portal-api.ts,
+ * api/standalone.ts.
+ * Security: Drizzle always sends parameterised queries. Every read a client
+ * can trigger is scoped by account id: callers pass the account they have
+ * authenticated, never an id taken from the request alone.
+ */
+import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import type { Db } from "../db/client";
+import { accounts, auditLog, rateLimits, scans, sites, watchEvents, watches, type Account, type Scan, type Site, type Watch, type WatchEvent } from "../db/schema";
+import type { Report } from "../grader/types";
+
+export type { Account, Scan, Site, Watch, WatchEvent };
+export type ScanTrigger = "manual" | "api" | "auto_first";
+export type ScanStatus = "queued" | "running" | "done" | "partial" | "failed" | "blocked" | "timed_out";
+/** Scans that hold (or used) a place in the free allowance. Queued/running count too,
+ *  so sending many requests at once cannot get past the limit (blueprint 14 §11.2). */
+const USING_ALLOWANCE: ScanStatus[] = ["queued", "running", "done", "partial"];
+/** Finished scans with a usable report. */
+const HAS_REPORT: ScanStatus[] = ["done", "partial"];
+
+/** Same site whether or not the address has "www.". */
+export function siteHost(host: string): string {
+  return host.toLowerCase().replace(/^www\./, "");
+}
+
+export interface NewScan {
+  siteId: number;
+  accountId: number;
+  trigger: ScanTrigger;
+  counts: boolean;
+  plan: string;
+  status: ScanStatus;
+  requestedUrl?: string | null;
+  requestedBy?: string | null;
+  rulesVersion?: string | null;
+  points?: number | null;
+  grade?: string | null;
+  report?: Report | null;
+  error?: string | null;
+  createdAt?: Date;
+}
+
+export type ScanUpdate = Partial<Pick<Scan, "status" | "countsTowardLimit" | "points" | "grade" | "report" | "error" | "rulesVersion" | "startedAt" | "finishedAt">>;
+
+export type AccountUpdate = Partial<Pick<Account, "kind" | "displayName" | "plan" | "planSource" | "portalPackage" | "planExpiresAt" | "widgetActivatedAt">>;
+export type WatchUpdate = Partial<Pick<Watch, "enabled" | "frequency" | "nextRunAt" | "lastRunAt" | "lastStatus" | "baseline">>;
+
+export class GraderStore {
+  constructor(private readonly db: Db) {}
+
+  // ---------------------------------------------------------- accounts
+
+  /** Finds or creates the account for an external reference like "org:<id>". */
+  async account(externalRef: string, defaults: { kind?: string; source?: string; displayName?: string } = {}): Promise<Account> {
+    await this.db
+      .insert(accounts)
+      .values({
+        externalRef,
+        kind: defaults.kind === "business" ? "business" : "individual",
+        source: (defaults.source ?? "standalone").slice(0, 32),
+        displayName: defaults.displayName?.slice(0, 191) ?? null,
+      })
+      .onConflictDoNothing({ target: accounts.externalRef }); // safe under concurrent first requests
+    const [row] = await this.db.select().from(accounts).where(eq(accounts.externalRef, externalRef));
+    return row;
+  }
+
+  async accountById(id: number): Promise<Account | null> {
+    const [row] = await this.db.select().from(accounts).where(eq(accounts.id, id));
+    return row ?? null;
+  }
+
+  async updateAccount(id: number, fields: AccountUpdate): Promise<void> {
+    if (!Object.keys(fields).length) return;
+    await this.db.update(accounts).set({ ...fields, updatedAt: new Date() }).where(eq(accounts.id, id));
+  }
+
+  // ------------------------------------------------------------- sites
+
+  async site(accountId: number, url: string, via = "manual", externalSiteRef: string | null = null): Promise<Site> {
+    const host = siteHost(new URL(url).hostname);
+    await this.db
+      .insert(sites)
+      .values({ accountId, url: url.slice(0, 2048), host, createdVia: via.slice(0, 32), externalSiteRef })
+      .onConflictDoNothing({ target: [sites.accountId, sites.host] });
+    return (await this.siteByHost(accountId, host))!;
+  }
+
+  async siteByHost(accountId: number, host: string): Promise<Site | null> {
+    const [row] = await this.db.select().from(sites).where(and(eq(sites.accountId, accountId), eq(sites.host, siteHost(host))));
+    return row ?? null;
+  }
+
+  async siteForAccount(accountId: number, siteId: number): Promise<Site | null> {
+    const [row] = await this.db.select().from(sites).where(and(eq(sites.id, siteId), eq(sites.accountId, accountId)));
+    return row ?? null;
+  }
+
+  /** Internal use only (watch runner): not scoped to an account. */
+  async siteById(siteId: number): Promise<Site | null> {
+    const [row] = await this.db.select().from(sites).where(eq(sites.id, siteId));
+    return row ?? null;
+  }
+
+  sites(accountId: number): Promise<Site[]> {
+    return this.db.select().from(sites).where(eq(sites.accountId, accountId)).orderBy(asc(sites.id));
+  }
+
+  // ------------------------------------------------------------- scans
+
+  async saveScan(s: NewScan): Promise<Scan> {
+    const [row] = await this.db
+      .insert(scans)
+      .values({
+        siteId: s.siteId,
+        accountId: s.accountId,
+        trigger: s.trigger,
+        countsTowardLimit: s.counts,
+        planAtScan: s.plan,
+        status: s.status,
+        requestedUrl: s.requestedUrl?.slice(0, 2048) ?? null,
+        requestedBy: s.requestedBy?.slice(0, 64) ?? null,
+        rulesVersion: s.rulesVersion ?? null,
+        points: s.points ?? null,
+        grade: s.grade ?? null,
+        report: s.report ?? null,
+        error: s.error ? s.error.slice(0, 500) : null,
+        createdAt: s.createdAt ?? new Date(),
+      })
+      .returning();
+    return row;
+  }
+
+  async updateScan(id: number, f: ScanUpdate): Promise<void> {
+    if (f.error) f = { ...f, error: f.error.slice(0, 500) };
+    await this.db.update(scans).set(f).where(eq(scans.id, id));
+  }
+
+  /** Internal use only (worker): not scoped to an account. */
+  async scanById(id: number): Promise<Scan | null> {
+    const [row] = await this.db.select().from(scans).where(eq(scans.id, id));
+    return row ?? null;
+  }
+
+  /** Public (guest) result link: the token is the secret, nothing else is accepted. */
+  async scanByToken(token: string): Promise<Scan | null> {
+    if (!/^[0-9a-f-]{36}$/i.test(token)) return null;
+    const [row] = await this.db.select().from(scans).where(eq(scans.publicToken, token.toLowerCase()));
+    return row ?? null;
+  }
+
+  /** Scans that use up the free allowance, optionally since a date. */
+  async countedScans(accountId: number, since: Date | null = null): Promise<number> {
+    const conds = [eq(scans.accountId, accountId), eq(scans.countsTowardLimit, true), inArray(scans.status, USING_ALLOWANCE)];
+    if (since) conds.push(gte(scans.createdAt, since));
+    const [row] = await this.db.select({ n: sql<number>`count(*)::int` }).from(scans).where(and(...conds));
+    return Number(row?.n ?? 0);
+  }
+
+  /** Latest finished scan with a report (done or partial). */
+  async latestScan(siteId: number): Promise<Scan | null> {
+    const [row] = await this.db
+      .select()
+      .from(scans)
+      .where(and(eq(scans.siteId, siteId), inArray(scans.status, HAS_REPORT)))
+      .orderBy(desc(scans.id))
+      .limit(1);
+    return row ?? null;
+  }
+
+  /** Newest scan of any status (used to avoid starting a second check while one runs). */
+  async newestScan(siteId: number): Promise<Scan | null> {
+    const [row] = await this.db.select().from(scans).where(eq(scans.siteId, siteId)).orderBy(desc(scans.id)).limit(1);
+    return row ?? null;
+  }
+
+  async scanForAccount(accountId: number, scanId: number): Promise<Scan | null> {
+    const [row] = await this.db.select().from(scans).where(and(eq(scans.id, scanId), eq(scans.accountId, accountId)));
+    return row ?? null;
+  }
+
+  /** Grade history for trend charts (no report bodies). */
+  history(siteId: number, limit = 30) {
+    return this.db
+      .select({ id: scans.id, trigger: scans.trigger, points: scans.points, grade: scans.grade, status: scans.status, createdAt: scans.createdAt })
+      .from(scans)
+      .where(and(eq(scans.siteId, siteId), inArray(scans.status, HAS_REPORT)))
+      .orderBy(desc(scans.id))
+      .limit(Math.max(1, Math.min(200, limit)));
+  }
+
+  // ------------------------------------------------------------- watch
+
+  async watch(siteId: number): Promise<Watch | null> {
+    const [row] = await this.db.select().from(watches).where(eq(watches.siteId, siteId));
+    return row ?? null;
+  }
+
+  /** Creates or updates; fields left out keep their current value. */
+  async saveWatch(siteId: number, f: WatchUpdate): Promise<void> {
+    const now = new Date();
+    await this.db
+      .insert(watches)
+      .values({ siteId, enabled: false, frequency: "daily", ...f, updatedAt: now })
+      .onConflictDoUpdate({ target: watches.siteId, set: { ...f, updatedAt: now } });
+  }
+
+  /** Site ids whose watch is on and due, oldest first. */
+  async dueWatches(now: Date, limit = 50): Promise<number[]> {
+    const rows = await this.db
+      .select({ siteId: watches.siteId })
+      .from(watches)
+      .where(and(eq(watches.enabled, true), or(isNull(watches.nextRunAt), lte(watches.nextRunAt, now))))
+      .orderBy(sql`${watches.nextRunAt} asc nulls first`)
+      .limit(Math.max(1, Math.min(500, limit)));
+    return rows.map((r) => r.siteId);
+  }
+
+  async addEvent(siteId: number, kind: string, severity: string, message: string, url: string | null = null, details: Record<string, unknown> = {}): Promise<void> {
+    await this.db.insert(watchEvents).values({
+      siteId,
+      kind: kind.slice(0, 24),
+      severity,
+      url: url ? url.slice(0, 2048) : null,
+      message: message.slice(0, 500),
+      details: Object.keys(details).length ? details : null,
+    });
+  }
+
+  events(siteId: number, limit = 20): Promise<WatchEvent[]> {
+    return this.db
+      .select()
+      .from(watchEvents)
+      .where(eq(watchEvents.siteId, siteId))
+      .orderBy(desc(watchEvents.id))
+      .limit(Math.max(1, Math.min(200, limit)));
+  }
+
+  // ------------------------------------------------------- audit + limits
+
+  /** Records a consequential action (who, what, when, before/after). */
+  async audit(e: { accountId?: number | null; actor: string; action: string; target?: string | null; before?: unknown; after?: unknown }): Promise<void> {
+    await this.db.insert(auditLog).values({
+      accountId: e.accountId ?? null,
+      actor: e.actor.slice(0, 96),
+      action: e.action.slice(0, 48),
+      target: e.target?.slice(0, 191) ?? null,
+      before: e.before ?? null,
+      after: e.after ?? null,
+    });
+  }
+
+  /**
+   * Counts one hit in a fixed time window and says whether it is allowed.
+   * Atomic upsert, so parallel requests on several servers are counted once each.
+   */
+  async hitRateLimit(bucket: string, max: number, windowSeconds: number, now = new Date()): Promise<boolean> {
+    const start = new Date(Math.floor(now.getTime() / (windowSeconds * 1000)) * windowSeconds * 1000);
+    const [row] = await this.db
+      .insert(rateLimits)
+      .values({ bucket: bucket.slice(0, 191), windowStart: start, hits: 1 })
+      .onConflictDoUpdate({ target: [rateLimits.bucket, rateLimits.windowStart], set: { hits: sql`${rateLimits.hits} + 1` } })
+      .returning({ hits: rateLimits.hits });
+    // Old windows are cleared now and then; cheap and keeps the table small.
+    if (Math.random() < 0.01) await this.db.delete(rateLimits).where(lte(rateLimits.windowStart, new Date(now.getTime() - 86_400_000)));
+    return row.hits <= max;
+  }
+}

@@ -1,0 +1,114 @@
+/*
+ * Website Health (Analyzer) styles for the client portal.
+ * Uses the portal's own design tokens (design-tokens.css) so the page and
+ * widget look like the rest of the portal. Only adds what the portal does
+ * not already have: grade badges, area bars, the locked/upgrade box.
+ */
+
+.wh-muted { color: var(--color-gray-300, #93a1b5); font-size: 0.9em; margin: 0.25rem 0; }
+.wh-hint { margin: 0.25rem 0 0; }
+.wh-list { margin: 0.5rem 0 0 1.25rem; }
+.wh-list li { margin-bottom: 0.4rem; }
+
+/* Notices */
+.wh-notice-success { border-left: 4px solid var(--color-success, #00ff00); }
+.wh-notice-warning { border-left: 4px solid var(--color-warning, #ff8800); }
+.wh-notice-danger  { border-left: 4px solid var(--color-danger, #ff0044); }
+.wh-notice-info    { border-left: 4px solid var(--color-info, #00ffff); }
+
+/* Check form */
+.wh-check-row { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.25rem; }
+.wh-check-row input { flex: 1 1 260px; min-width: 0; }
+
+/* Site switcher */
+.wh-site-tabs { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 1rem; }
+.wh-site-tabs a {
+    padding: 0.4rem 0.75rem; border: 1px solid var(--color-gray-700, #2a2a2a);
+    border-radius: 999px; color: inherit; text-decoration: none;
+}
+.wh-site-tabs a.active { border-color: var(--color-primary, #00ffff); }
+
+/* Grades: F (red) through SSS (purple). Colour is never the only cue: the letter is always shown. */
+.wh-grade {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 5rem; height: 5rem; padding: 0 0.75rem; border-radius: 1rem;
+    font-size: 2.5rem; font-weight: 800; letter-spacing: 0.02em;
+    border: 2px solid currentColor; background: rgba(255, 255, 255, 0.03);
+}
+.wh-grade-small { min-width: 3rem; height: 3rem; font-size: 1.4rem; border-radius: 0.6rem; }
+.wh-chip {
+    display: inline-block; min-width: 2rem; padding: 0 0.35rem; margin-left: 0.25rem;
+    border: 1px solid currentColor; border-radius: 0.4rem; font-weight: 700; text-align: center;
+}
+.wh-grade-f   { color: #ff0044; }
+.wh-grade-e   { color: #ff4d4d; }
+.wh-grade-d   { color: #ff8800; }
+.wh-grade-c   { color: #ffcc00; }
+.wh-grade-b   { color: #c6ff00; }
+.wh-grade-a   { color: #00ff66; }
+.wh-grade-s   { color: #00ffff; }
+.wh-grade-ss  { color: #0088ff; }
+.wh-grade-sss { color: #b84dff; }
+.wh-grade-none { color: var(--color-gray-400, #7a7a7a); }
+
+.wh-grade-card .card-body { text-align: center; }
+.wh-points { font-size: 1.1rem; margin: 0.75rem 0 0.25rem; }
+
+/* Problem counts */
+.wh-counts { display: flex; flex-wrap: wrap; gap: 0.75rem 1.25rem; margin: 0.5rem 0 1rem; }
+.wh-scale { margin-top: 1rem; }
+.wh-scale summary { cursor: pointer; }
+.wh-scale-list { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
+
+/* Areas */
+.wh-areas { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 1rem; }
+.wh-area { padding: 0.75rem; border: 1px solid var(--color-gray-700, #2a2a2a); border-radius: 0.6rem; }
+.wh-area-top { display: flex; justify-content: space-between; gap: 0.5rem; font-weight: 600; }
+.wh-bar { height: 0.5rem; border-radius: 999px; background: var(--color-gray-700, #2a2a2a); overflow: hidden; margin: 0.5rem 0 0.25rem; }
+.wh-bar span { display: block; height: 100%; background: var(--color-primary, #00ffff); }
+.wh-status-excellent  { color: #00ff66; }
+.wh-status-good       { color: #c6ff00; }
+.wh-status-needs-work { color: #ffcc00; }
+.wh-status-poor       { color: #ff8800; }
+.wh-status-failing    { color: #ff0044; }
+.wh-status-not-checked { color: var(--color-gray-400, #7a7a7a); }
+.wh-bar span.wh-status-excellent  { background: #00ff66; }
+.wh-bar span.wh-status-good       { background: #c6ff00; }
+.wh-bar span.wh-status-needs-work { background: #ffcc00; }
+.wh-bar span.wh-status-poor       { background: #ff8800; }
+.wh-bar span.wh-status-failing    { background: #ff0044; }
+
+/* Problems */
+.wh-problems { padding-left: 1.25rem; }
+.wh-problems > li { margin-bottom: 0.9rem; }
+.wh-problems summary, .wh-page summary { cursor: pointer; }
+.wh-problems details[open] summary, .wh-page[open] summary { margin-bottom: 0.5rem; }
+.wh-page { padding: 0.6rem 0; border-bottom: 1px solid var(--color-gray-700, #2a2a2a); }
+
+/* Locked (free plan) */
+.wh-locked {
+    display: flex; gap: 1rem; align-items: flex-start; margin-top: 1rem; padding: 1rem;
+    border: 1px dashed var(--color-primary, #00ffff); border-radius: 0.6rem;
+}
+.wh-locked .fa-lock { font-size: 1.5rem; color: var(--color-primary, #00ffff); }
+
+/* Google */
+.wh-google { list-style: none; padding: 0; }
+.wh-google li { display: flex; justify-content: space-between; padding: 0.35rem 0; border-bottom: 1px solid var(--color-gray-700, #2a2a2a); }
+
+/* Watch */
+.wh-recommend { padding: 0.6rem 0.75rem; border-radius: 0.5rem; background: rgba(0, 255, 255, 0.06); }
+.wh-recommend .fa-lightbulb { color: var(--color-warning, #ff8800); }
+.wh-watch-form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.wh-watch-form .wh-muted { flex-basis: 100%; }
+.wh-alerts { list-style: none; padding: 0; }
+.wh-alerts li { padding: 0.4rem 0; }
+
+/* Widget */
+.wh-widget-headline { font-size: 1.1rem; font-weight: 600; }
+.wh-widget-grade { display: flex; gap: 0.75rem; align-items: center; margin-bottom: 0.75rem; }
+
+@media (max-width: 600px) {
+    .wh-grade { min-width: 4rem; height: 4rem; font-size: 2rem; }
+    .wh-locked { flex-direction: column; }
+}

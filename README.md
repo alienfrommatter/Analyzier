@@ -1,0 +1,127 @@
+# HiveNest Analyzer (Next.js)
+
+This service checks a website and grades it strictly, from **F to SSS on 1000 points**. It covers:
+
+- speed (Google PageSpeed and the site's own response times)
+- SEO and GEO (AI search)
+- content, images, design, ease of use, trust and safety
+- business growth and future-readiness
+
+It also runs **Website Watch**, which alerts the client when their site goes down, may have been hacked, or changes unexpectedly.
+
+This is the TypeScript rebuild of the PHP Analyzer, following `HIVENEST_STACK_STANDARD.md` v2.0 (DECISION-007):
+
+- Next.js route handlers for the API
+- a TypeScript worker with pg-boss for checks and Website Watch
+- PostgreSQL with Drizzle
+
+The PHP Analyzer stays as a reference and gets security fixes only until this version replaces it.
+
+The service has **no screens of its own**. People use it through:
+- **analyzer-dashboard**: the public "check my website" page (`/api/v1/public/...`)
+- **the Client Portal**: the widget and Website health page (`/api/v1/orgs/...`)
+- **AWEN**: when a client website (R1) goes live, the Analyzer runs one free first check
+
+## Packages
+
+| | Free | Paid (unlimited) |
+|---|---|---|
+| Website checks | 10 | Unlimited |
+| Pages per check | 5 | 25 |
+| Report | Grade, Google numbers, a hint for each problem | Plus exactly what is wrong, on which page, and how to fix it |
+| Website Watch | Weekly, home page | Hourly, daily or weekly, up to 10 pages |
+
+- A client-portal **business package** unlocks the paid plan for that organisation.
+- The automatic first check after a site goes live is free.
+- Checks on sites that can't be opened never count toward the 10.
+- On the free plan, the exact faults are removed **on the server**, not just hidden in the page.
+
+## Grading (strict on purpose)
+
+Ten areas add up to 1000 points:
+
+| Area | Points |
+|---|---|
+| Speed | 150 |
+| SEO | 130 |
+| GEO / AI search | 110 |
+| Content | 110 |
+| Images | 80 |
+| Design | 80 |
+| Ease of use | 100 |
+| Trust and safety | 90 |
+| Business growth | 100 |
+| Future-ready | 50 |
+
+There are 87 checks, and partial coverage is squared, so 90% of pages correct scores 81%.
+
+Grade bands: SSS 970, SS 930, S 880, A 800, B 700, C 600, D 480, E 350, F below 350.
+
+Caps then limit the grade:
+
+| Condition | Highest grade |
+|---|---|
+| Unreachable, or looks hacked | F |
+| No HTTPS | D |
+| 3 or more "fix now" problems | D |
+| 1 "fix now" problem | C |
+| Any "important" problem | A |
+| No Google data | A |
+| Any area below 90% | S |
+| Any "should fix" problem, or any area below 95% | SS |
+
+Every report stores its `rules_version`, so old results are never re-read under new rules.
+
+## How a check runs
+
+1. `POST` saves a **queued** scan. This step checks the allowance, refuses non-public addresses, and joins a check that is already running for the same site.
+2. The worker picks up the job. It crawls the site (address re-checked with DNS, connections pinned to the checked address, every redirect re-checked, 3 MB and 20 s limits per page), runs Google PageSpeed, and grades the result.
+3. The scan finishes with one of these statuses:
+
+| Status | Meaning |
+|---|---|
+| `done` | Full result |
+| `partial` | Opened, but Google's test didn't return |
+| `blocked` | The address isn't a public website |
+| `timed_out` | Took longer than 4 minutes |
+| `failed` | Something went wrong; the job is retried twice |
+
+Queued checks already count toward the free limit, so sending many requests at once can't get past it.
+
+## Running it
+
+```bash
+cp .env.example .env               # fill in DATABASE_URL, CORE_AUTH_URL, GUEST_HASH_SECRET...
+npm ci
+npm run db:migrate                 # drizzle-kit migrate (versioned SQL in ./drizzle)
+npm run dev                        # API on :3000
+npm run worker                     # background checks + Website Watch (every 5 minutes)
+```
+
+Production: `npm run build && npm start` for the API (`output: "standalone"`), plus `npm run worker:start` for one or more workers. Health checks: `/api/health` and `/api/health/ready` (the second also checks the database).
+
+## Tests
+
+```bash
+npm run typecheck && npm test && npm run build
+```
+
+The tests use an in-memory PostgreSQL (PGlite) with the real migrations, and make no network calls. They cover:
+
+- SSRF refusals (private, loopback, link-local, metadata, IPv4-mapped and encoded addresses)
+- the crawler and grading caps
+- the free allowance and burst protection
+- idempotent jobs
+- free versus paid report content
+- Website Watch alerts
+- service-token checks
+- **tenant isolation** (one organisation can't read another's sites, scans or alerts)
+- the public guest scanner (rate limit, IP never stored)
+
+## Not done yet (honest list)
+
+- **Signed-in users of the public scanner.** Guests work, counted per hashed IP. Linking checks to a Core Identity login, and buying the paid plan directly, need Core and Payments and aren't built yet.
+- **Row-level security** (Stack Standard §3.4) isn't switched on yet. Isolation is enforced in every query and covered by tests, but the database-level second wall is still to do.
+- **Separate app and migration database accounts.** This is a deployment step, documented above but not scripted.
+- **Playwright/Lighthouse in the worker.** The Standard names them. This build uses a guarded HTML fetcher plus Google's PageSpeed API. Running a real browser needs its own SSRF design, because the browser does its own DNS lookups.
+- **Live crawl not exercised here.** The build sandbox has no internet, so real websites weren't fetched. The pipeline was checked end to end against a real PostgreSQL 16 (API, then pg-boss, then worker, then result).

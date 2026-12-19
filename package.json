@@ -1,0 +1,47 @@
+{
+  "name": "analyzier",
+  "version": "2.0.0",
+  "private": true,
+  "description": "HiveNest Analyzer: strict website grading (F to SSS), Website Watch and the client-portal / Clarus API.",
+  "type": "module",
+  "engines": {
+    "node": ">=20.11"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate",
+    "worker": "tsx --conditions=react-server src/worker.ts",
+    "worker:start": "NODE_ENV=production tsx --conditions=react-server src/worker.ts"
+  },
+  "dependencies": {
+    "@opentelemetry/api": "^1.10.0",
+    "cheerio": "^1.1.2",
+    "drizzle-orm": "0.45.2",
+    "jose": "^6.1.0",
+    "next": "^16.2.12",
+    "pg": "8.20.0",
+    "pg-boss": "^12.43.0",
+    "react": "19.2.6",
+    "react-dom": "19.2.6",
+    "server-only": "^0.0.1",
+    "undici": "^7.16.0",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.3.11",
+    "@types/node": "^22.18.0",
+    "@types/pg": "^8.15.5",
+    "@types/react": "^19.2.2",
+    "@types/react-dom": "^19.2.2",
+    "drizzle-kit": "0.31.10",
+    "tsx": "^4.23.16",
+    "typescript": "5.9.3",
+    "vitest": "^4.1.10"
+  }
+}
