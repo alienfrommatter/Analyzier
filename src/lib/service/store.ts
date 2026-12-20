@@ -49,8 +49,49 @@ export type ScanUpdate = Partial<Pick<Scan, "status" | "countsTowardLimit" | "po
 export type AccountUpdate = Partial<Pick<Account, "kind" | "displayName" | "plan" | "planSource" | "portalPackage" | "planExpiresAt" | "widgetActivatedAt">>;
 export type WatchUpdate = Partial<Pick<Watch, "enabled" | "frequency" | "nextRunAt" | "lastRunAt" | "lastStatus" | "baseline">>;
 
+export interface StoreOptions {
+  /** Pool used for account-scoped work (production: the tenant pool). */
+  tenantDb?: Db;
+  /** Tests only: switch to this non-superuser role inside forAccount so RLS applies. */
+  tenantRole?: string;
+}
+
 export class GraderStore {
-  constructor(private readonly db: Db) {}
+  /** Set on a store created by forAccount: work to run once its transaction commits. */
+  private hooks: (() => Promise<void>)[] | null = null;
+
+  constructor(private readonly db: Db, private readonly opts: StoreOptions = {}) {}
+
+  /**
+   * Runs `fn` in one transaction where row-level security only shows this
+   * account's rows (drizzle/0001). Use for all customer-facing work, so a
+   * query that forgot its account filter still cannot leak another tenant.
+   * Work registered with afterCommit (e.g. queue jobs) runs after commit.
+   */
+  async forAccount<T>(accountId: number, fn: (store: GraderStore) => Promise<T>): Promise<T> {
+    if (!Number.isSafeInteger(accountId) || accountId <= 0) throw new Error("bad account id");
+    const hooks: (() => Promise<void>)[] = [];
+    const result = await (this.opts.tenantDb ?? this.db).transaction(async (tx) => {
+      const role = this.opts.tenantRole;
+      if (role) {
+        if (!/^[a-z_][a-z0-9_]*$/.test(role)) throw new Error("bad role name");
+        await tx.execute(sql.raw(`set local role ${role}`));
+      }
+      // Clear any system scope on this connection, then set the account (both local to the transaction).
+      await tx.execute(sql`select set_config('app.scope', '', true), set_config('app.account_id', ${String(accountId)}, true)`);
+      const scoped = new GraderStore(tx as unknown as Db);
+      scoped.hooks = hooks;
+      return fn(scoped);
+    });
+    for (const h of hooks) await h();
+    return result;
+  }
+
+  /** Runs `fn` after the surrounding forAccount transaction commits (immediately when not in one). */
+  async afterCommit(fn: () => Promise<void>): Promise<void> {
+    if (this.hooks) this.hooks.push(fn);
+    else await fn();
+  }
 
   // ---------------------------------------------------------- accounts
 

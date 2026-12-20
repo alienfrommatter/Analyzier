@@ -5,7 +5,7 @@
  */
 import "server-only";
 import { config } from "../config";
-import { getDb } from "../db/client";
+import { getDbs } from "../db/client";
 import { PgBossQueue } from "../jobs/queue";
 import { PortalApi } from "../api/portal-api";
 import { PublicApi } from "../api/public-api";
@@ -18,14 +18,21 @@ import { WatchService } from "../service/watch-service";
 
 function build() {
   const c = config();
-  const db = getDb(c.DATABASE_URL);
-  const store = new GraderStore(db);
-  const plans = new PlanService(store, {
-    freeScanLimit: c.GRADER_FREE_SCAN_LIMIT, freeScanPeriod: c.GRADER_FREE_SCAN_PERIOD, portalPaidPackages: c.GRADER_PORTAL_PAID_PACKAGES,
-  });
+  const dbs = getDbs(c.DATABASE_URL);
+  const db = dbs.system;
+  // System-scope store for trusted work; forAccount() switches to the tenant pool.
+  const store = new GraderStore(dbs.system, { tenantDb: dbs.tenant });
   const queue = new PgBossQueue(c.DATABASE_URL);
-  const scans = new ScanService(store, plans, defaultCrawlerFactory(c.PAGESPEED_API_KEY), queue);
-  const watch = new WatchService(store, plans, { notifier: portalNotifier(store, c.CLIENT_PORTAL_WEBHOOK_URL, c.ANALYZER_PORTAL_TOKEN) });
+  const crawlers = defaultCrawlerFactory(c.PAGESPEED_API_KEY);
+  const notifier = portalNotifier(store, c.CLIENT_PORTAL_WEBHOOK_URL, c.ANALYZER_PORTAL_TOKEN);
+  /** Services bound to one store: the system store, or an account-scoped one. */
+  const scoped = (st: GraderStore) => {
+    const plans = new PlanService(st, {
+      freeScanLimit: c.GRADER_FREE_SCAN_LIMIT, freeScanPeriod: c.GRADER_FREE_SCAN_PERIOD, portalPaidPackages: c.GRADER_PORTAL_PAID_PACKAGES,
+    });
+    return { store: st, plans, scans: new ScanService(st, plans, crawlers, queue), watch: new WatchService(st, plans, { notifier }) };
+  };
+  const { plans, scans, watch } = scoped(store);
   const waitForScan = async (scanId: number, ms: number): Promise<Scan | null> => {
     const until = Date.now() + ms;
     while (Date.now() < until) {
@@ -37,8 +44,8 @@ function build() {
   };
   return {
     config: c, db, store, plans, queue, scans, watch,
-    portalApi: new PortalApi({ tokens: ServiceTokenVerifier.fromCore(c.CORE_AUTH_URL, c.CORE_ISSUER), store, plans, scans, watch, waitForScan }),
-    publicApi: new PublicApi({ store, plans, scans, guestSecret: c.GUEST_HASH_SECRET }),
+    portalApi: new PortalApi({ tokens: ServiceTokenVerifier.fromCore(c.CORE_AUTH_URL, c.CORE_ISSUER), store, scoped, waitForScan }),
+    publicApi: new PublicApi({ store, scoped, guestSecret: c.GUEST_HASH_SECRET }),
   };
 }
 

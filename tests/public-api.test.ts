@@ -4,7 +4,7 @@ import { services } from "./helpers";
 
 async function setup(limit = 10) {
   const s = await services(undefined, { freeScanLimit: limit });
-  return { ...s, api: new PublicApi({ store: s.store, plans: s.plans, scans: s.scans, guestSecret: "test-secret-0123456789" }) };
+  return { ...s, api: new PublicApi({ store: s.store, scoped: s.scoped, guestSecret: "test-secret-0123456789" }) };
 }
 
 describe("public (guest) scanner", () => {

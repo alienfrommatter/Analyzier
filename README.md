@@ -88,6 +88,27 @@ Every report stores its `rules_version`, so old results are never re-read under 
 
 Queued checks already count toward the free limit, so sending many requests at once can't get past it.
 
+## Database accounts and row-level security
+
+Tenant tables use **forced row-level security** (`drizzle/0001_row_level_security.sql`):
+- Customer-facing API work runs in a transaction that sets `app.account_id`, so the database itself hides other accounts' rows, even from a query that forgets its account filter.
+- The worker and account lookups use a connection started with `app.scope=system`.
+- With neither set, the tables show nothing.
+
+Use two accounts (Stack Standard §3.3). The app account must **not** be a superuser, because PostgreSQL skips row-level security for superusers. `/api/health/ready` returns 503 if it is one.
+
+```sql
+create role analyzer_migrate login password '...';   -- owns the schema, runs migrations
+create role analyzer_app     login password '...';   -- the app and worker (DATABASE_URL)
+create database analyzer owner analyzer_migrate;
+\c analyzer
+alter default privileges for role analyzer_migrate in schema public grant select, insert, update, delete on tables to analyzer_app;
+alter default privileges for role analyzer_migrate in schema public grant usage, select on sequences to analyzer_app;
+grant create on database analyzer to analyzer_app;     -- pg-boss creates its own "pgboss" schema on first start
+```
+
+Run `DATABASE_URL=<migrate account> npm run db:migrate`, then start the app and worker with the app account.
+
 ## Running it
 
 ```bash
@@ -115,13 +136,11 @@ The tests use an in-memory PostgreSQL (PGlite) with the real migrations, and mak
 - free versus paid report content
 - Website Watch alerts
 - service-token checks
-- **tenant isolation** (one organisation can't read another's sites, scans or alerts)
+- **tenant isolation** (one organisation can't read another's sites, scans or alerts), at both the API and the **row-level security** layer, run as an ordinary database role
 - the public guest scanner (rate limit, IP never stored)
 
 ## Not done yet (honest list)
 
 - **Signed-in users of the public scanner.** Guests work, counted per hashed IP. Linking checks to a Core Identity login, and buying the paid plan directly, need Core and Payments and aren't built yet.
-- **Row-level security** (Stack Standard §3.4) isn't switched on yet. Isolation is enforced in every query and covered by tests, but the database-level second wall is still to do.
-- **Separate app and migration database accounts.** This is a deployment step, documented above but not scripted.
 - **Playwright/Lighthouse in the worker.** The Standard names them. This build uses a guarded HTML fetcher plus Google's PageSpeed API. Running a real browser needs its own SSRF design, because the browser does its own DNS lookups.
 - **Live crawl not exercised here.** The build sandbox has no internet, so real websites weren't fetched. The pipeline was checked end to end against a real PostgreSQL 16 (API, then pg-boss, then worker, then result).

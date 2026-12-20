@@ -13,12 +13,29 @@ import * as schema from "./schema";
 /** Any Drizzle Postgres database with our schema (node-postgres or PGlite). */
 export type Db = PgDatabase<PgQueryResultHKT, typeof schema>;
 
-let cached: Db | null = null;
+export interface Dbs {
+  /** Trusted internal work (worker, Website Watch, finding the account): app.scope = system. */
+  system: Db;
+  /** Customer-facing work: no scope by default (sees nothing) until GraderStore.forAccount sets one. */
+  tenant: Db;
+}
 
-export function getDb(url: string): Db {
+let cached: Dbs | null = null;
+
+/**
+ * Two small pools on the same database account. Row-level security
+ * (drizzle/0001) decides what each can see; the account must NOT be a
+ * superuser, or PostgreSQL skips row-level security entirely.
+ */
+export function getDbs(url: string): Dbs {
   if (!cached) {
-    const pool = new Pool({ connectionString: url, max: 10 });
-    cached = drizzle(pool, { schema }) as unknown as Db;
+    // Set at connection start-up, so every query on these connections has it (no race).
+    const systemPool = new Pool({ connectionString: url, max: 6, options: "-c app.scope=system" });
+    const tenantPool = new Pool({ connectionString: url, max: 10 });
+    cached = {
+      system: drizzle(systemPool, { schema }) as unknown as Db,
+      tenant: drizzle(tenantPool, { schema }) as unknown as Db,
+    };
   }
   return cached;
 }

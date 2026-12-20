@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { PortalApi } from "@/lib/api/portal-api";
-import { WatchService } from "@/lib/service/watch-service";
-import { fakeWeb, goodSite, services, tokenKit } from "./helpers";
+import { goodSite, services, tokenKit } from "./helpers";
 
 const R = "analyzer:read:report";
 const W = "analyzer:write:scan";
@@ -16,8 +15,7 @@ beforeEach(async () => {
   s = await services();
   const kit = await tokenKit();
   sign = kit.sign;
-  const watch = new WatchService(s.store, s.plans, { fetcher: fakeWeb(goodSite()), certDays: async () => 90 });
-  api = new PortalApi({ tokens: kit.verifier, store: s.store, plans: s.plans, scans: s.scans, watch });
+  api = new PortalApi({ tokens: kit.verifier, store: s.store, scoped: s.scoped });
 });
 
 describe("portal API: who may call", () => {
@@ -112,7 +110,7 @@ describe("portal API: the client journey", () => {
     const pages = goodSite();
     s = await services(pages, { freeScanLimit: 1 });
     const kit = await tokenKit();
-    api = new PortalApi({ tokens: kit.verifier, store: s.store, plans: s.plans, scans: s.scans, watch: new WatchService(s.store, s.plans) });
+    api = new PortalApi({ tokens: kit.verifier, store: s.store, scoped: s.scoped });
     const w = await kit.sign({ service: "client-portal", scope: W });
     await api.handle("POST", "/orgs/acme/scans", w, { url: "example.co.za" });
     const r = await api.handle("POST", "/orgs/acme/scans", w, { url: "another.co.za" });
@@ -123,7 +121,7 @@ describe("portal API: the client journey", () => {
   it("v2 callers get the finished report in the same response", async () => {
     const kit = await tokenKit();
     api = new PortalApi({
-      tokens: kit.verifier, store: s.store, plans: s.plans, scans: s.scans, watch: new WatchService(s.store, s.plans),
+      tokens: kit.verifier, store: s.store, scoped: s.scoped,
       waitForScan: async (id) => s.scans.run(id),
     });
     const r = await api.handle("POST", "/orgs/acme/scans", await kit.sign({ service: "client-portal", scope: W }), { url: "example.co.za" }, true);

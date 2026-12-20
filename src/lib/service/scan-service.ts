@@ -103,7 +103,8 @@ export class ScanService {
       siteId: site.id, accountId: account.id, trigger, counts, plan, status: "queued",
       requestedUrl: url.toString(), requestedBy: opts.requestedBy ?? trigger, rulesVersion: RULES_VERSION,
     });
-    await this.queue.enqueueScan(scan.id);
+    // Queued only once the scan row is committed, so the worker can always see it.
+    await this.store.afterCommit(() => this.queue.enqueueScan(scan.id));
     return { ok: true, plan, scan, site, reused: false };
   }
 

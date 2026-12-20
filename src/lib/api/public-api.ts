@@ -22,9 +22,10 @@ import type { GraderStore, Scan } from "../service/store";
 import type { ApiResponse } from "./portal-api";
 
 export interface PublicApiDeps {
+  /** System-scope store: rate limits, guest account, result-by-token lookups. */
   store: GraderStore;
-  plans: PlanService;
-  scans: ScanService;
+  /** Services bound to a store (account-scoped inside forAccount). */
+  scoped: (store: GraderStore) => { plans: PlanService; scans: ScanService };
   guestSecret: string;
 }
 
@@ -60,18 +61,23 @@ export class PublicApi {
     if (!p.success) return { status: 422, body: { error: "bad_address", message: "Please enter your website address, for example www.yourbusiness.co.za" } };
 
     const account = await this.d.store.account(ref, { kind: "individual", source: "standalone" });
-    const r = await this.d.scans.request(account, p.data.url, "manual", { requestedBy: "guest" });
-    if (!r.ok) {
-      return { status: r.code === "limit_reached" ? 402 : 422, body: { error: r.code, message: r.error, allowance: await this.d.plans.allowance(account) } };
-    }
-    return this.body(r.scan, await this.d.plans.allowance(account), r.reused ? 200 : 202);
+    // The check itself runs where row-level security only shows this guest's rows.
+    return this.d.store.forAccount(account.id, async (store) => {
+      const c = this.d.scoped(store);
+      const r = await c.scans.request(account, p.data.url, "manual", { requestedBy: "guest" });
+      if (!r.ok) {
+        return { status: r.code === "limit_reached" ? 402 : 422, body: { error: r.code, message: r.error, allowance: await c.plans.allowance(account) } };
+      }
+      return this.body(r.scan, await c.plans.allowance(account), r.reused ? 200 : 202);
+    });
   }
 
   private async result(token: string): Promise<ApiResponse> {
     const scan = await this.d.store.scanByToken(token);
     if (!scan) return { status: 404, body: { error: "Not found", message: "We could not find that report." } };
+    // The unguessable token is the permission here, so this read uses system scope.
     const account = (await this.d.store.accountById(scan.accountId))!;
-    return this.body(scan, await this.d.plans.allowance(account));
+    return this.body(scan, await this.d.scoped(this.d.store).plans.allowance(account));
   }
 
   private body(scan: Scan, allowance: unknown, status = 200): ApiResponse {

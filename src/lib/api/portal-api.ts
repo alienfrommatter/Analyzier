@@ -23,6 +23,7 @@
 import { z } from "zod";
 import { AuthError, type ServiceCaller, type ServiceTokenVerifier } from "../auth/service-token";
 import type { PlanService } from "../service/plans";
+import type { GraderStore as Store } from "../service/store";
 import { present, watchSummary, widget } from "../service/presenter";
 import type { Report } from "../grader/types";
 import type { ScanService } from "../service/scan-service";
@@ -41,12 +42,19 @@ export interface ApiResponse {
   body: unknown;
 }
 
-export interface PortalApiDeps {
-  tokens: ServiceTokenVerifier;
+export interface Scoped {
   store: GraderStore;
   plans: PlanService;
   scans: ScanService;
   watch: WatchService;
+}
+
+export interface PortalApiDeps {
+  tokens: ServiceTokenVerifier;
+  /** System-scope store: token org checks and finding the account only. */
+  store: GraderStore;
+  /** Services bound to an account-scoped store (row-level security applies). */
+  scoped: (store: Store) => Scoped;
   /** How long POST /scans may wait for the result (v2 compatibility). */
   waitForScan?: (scanId: number, ms: number) => Promise<Scan | null>;
 }
@@ -91,18 +99,39 @@ export class PortalApi {
     if (!caller) return unauthorized();
     if (caller.org !== null && caller.org !== org) return err(403, "Forbidden", "This token is for a different organisation.");
 
+    // Find (or create) the account with system scope, then do everything else
+    // inside a transaction that row-level security limits to this account.
     const account = await this.d.store.account(`org:${org}`, { kind: "business", source: caller.service });
-    let s: RegExpExecArray | null;
-    if (method === "GET" && rest === "/widget") return { status: 200, body: await this.widget(account) };
-    if (method === "POST" && rest === "/activate") return this.activate(account, caller);
-    if (method === "GET" && rest === "/sites") return { status: 200, body: { sites: await this.siteList(account), allowance: await this.d.plans.allowance(account) } };
-    if (method === "POST" && rest === "/scans") return this.startScan(account, caller, body, legacy);
-    if (method === "GET" && (s = /^\/scans\/(\d{1,15})$/.exec(rest))) return this.scanReport(account, Number(s[1]));
-    if (method === "GET" && (s = /^\/sites\/(\d{1,15})\/report$/.exec(rest))) return this.siteReport(account, Number(s[1]));
-    if (method === "PUT" && (s = /^\/sites\/(\d{1,15})\/watch$/.exec(rest))) return this.setWatch(account, caller, Number(s[1]), body);
-    if (method === "GET" && (s = /^\/sites\/(\d{1,15})\/alerts$/.exec(rest))) return this.alerts(account, Number(s[1]));
-    if (method === "PUT" && rest === "/plan") return this.setPlan(account, caller, body);
-    return notFound();
+    const scoped = (fn: (c: Scoped) => Promise<ApiResponse>) => this.d.store.forAccount(account.id, (store) => fn(this.d.scoped(store)));
+
+    if (method === "POST" && rest === "/scans") {
+      const res = await scoped((c) => this.startScan(c, account, caller, body));
+      // v2 callers (PHP portal) expect the finished report in this response; wait OUTSIDE
+      // the transaction so the job is queued and the worker's result is visible.
+      const wait = (body as { wait?: unknown } | null)?.wait;
+      const scanId = (res.body as { scan_id?: number }).scan_id;
+      if (res.status === 202 && scanId && (wait === true || (legacy && wait !== false)) && this.d.waitForScan) {
+        await this.d.waitForScan(scanId, 120_000);
+        return scoped(async (c) => {
+          const scan = await c.store.scanForAccount(account.id, scanId);
+          return scan ? this.scanBody(c, (await c.store.accountById(account.id))!, scan, scan.siteId, scan.status === "done" || scan.status === "partial" ? 200 : 202) : notFound();
+        });
+      }
+      return res;
+    }
+
+    return scoped(async (c) => {
+      let s: RegExpExecArray | null;
+      if (method === "GET" && rest === "/widget") return { status: 200, body: await this.widget(c, account) };
+      if (method === "POST" && rest === "/activate") return this.activate(c, account, caller);
+      if (method === "GET" && rest === "/sites") return { status: 200, body: { sites: await this.siteList(c, account), allowance: await c.plans.allowance(account) } };
+      if (method === "GET" && (s = /^\/scans\/(\d{1,15})$/.exec(rest))) return this.scanReport(c, account, Number(s[1]));
+      if (method === "GET" && (s = /^\/sites\/(\d{1,15})\/report$/.exec(rest))) return this.siteReport(c, account, Number(s[1]));
+      if (method === "PUT" && (s = /^\/sites\/(\d{1,15})\/watch$/.exec(rest))) return this.setWatch(c, account, caller, Number(s[1]), body);
+      if (method === "GET" && (s = /^\/sites\/(\d{1,15})\/alerts$/.exec(rest))) return this.alerts(c, account, Number(s[1]));
+      if (method === "PUT" && rest === "/plan") return this.setPlan(c, account, caller, body);
+      return notFound();
+    });
   }
 
   private async authorize(header: string | null, services: string[], scope: string, path: string): Promise<ServiceCaller | null> {
@@ -125,125 +154,125 @@ export class PortalApi {
     if (!p.success) return invalid("Send the organisation id (org) and the website address (url).");
     const b = p.data;
     if (caller.org !== null && caller.org !== b.org) return err(403, "Forbidden", "This token is for a different organisation.");
-    const account = await this.d.store.account(`org:${b.org}`, { kind: b.kind ?? "business", source: caller.service, displayName: b.display_name });
-
     let host = "";
     try {
       host = new URL(/^https?:\/\//i.test(b.url) ? b.url : `https://${b.url}`).hostname;
     } catch {
       return invalid("Send the organisation id (org) and the website address (url).");
     }
-    const known = await this.d.store.siteByHost(account.id, host);
-    if (known && (await this.d.store.latestScan(known.id))) return { status: 200, body: { status: "already_checked", site_id: known.id } };
+    const account = await this.d.store.account(`org:${b.org}`, { kind: b.kind ?? "business", source: caller.service, displayName: b.display_name });
 
-    const r = await this.d.scans.request(account, b.url, "auto_first", {
-      via: `${caller.service}_site_published`, externalSiteRef: b.site_ref ?? null, requestedBy: `service:${caller.service}`,
+    return this.d.store.forAccount(account.id, async (store) => {
+      const c = this.d.scoped(store);
+      const known = await c.store.siteByHost(account.id, host);
+      if (known && (await c.store.latestScan(known.id))) return { status: 200, body: { status: "already_checked", site_id: known.id } };
+      const r = await c.scans.request(account, b.url, "auto_first", {
+        via: `${caller.service}_site_published`, externalSiteRef: b.site_ref ?? null, requestedBy: `service:${caller.service}`,
+      });
+      if (!r.ok) return { status: 422, body: { error: r.code, message: r.error } };
+      await c.store.audit({ accountId: account.id, actor: `service:${caller.service}`, action: "scan.auto_first", target: `site:${r.site.id}`, after: { scan_id: r.scan.id } });
+      return {
+        status: 202,
+        body: { status: "scan_started", scan_id: r.scan.id, site_id: r.site.id, message: "We are checking the new website. The result appears in the portal in about a minute." },
+      };
     });
-    if (!r.ok) return { status: 422, body: { error: r.code, message: r.error } };
-    await this.d.store.audit({ accountId: account.id, actor: `service:${caller.service}`, action: "scan.auto_first", target: `site:${r.site.id}`, after: { scan_id: r.scan.id } });
-    return {
-      status: 202,
-      body: { status: "scan_started", scan_id: r.scan.id, site_id: r.site.id, message: "We are checking the new website. The result appears in the portal in about a minute." },
-    };
   }
 
-  private async widget(account: Account) {
-    const sites = await this.d.store.sites(account.id);
+  private async widget(c: Scoped, account: Account) {
+    const sites = await c.store.sites(account.id);
     const primary = sites[0] ?? null;
-    const latest = primary ? await this.d.store.latestScan(primary.id) : null;
-    const w = widget(latest, account.widgetActivatedAt !== null, await this.d.plans.allowance(account), primary ? await this.d.store.watch(primary.id) : null);
-    return { ...w, site_id: primary?.id ?? null, site_url: primary?.url ?? null, plan: this.d.plans.plan(account) };
+    const latest = primary ? await c.store.latestScan(primary.id) : null;
+    const w = widget(latest, account.widgetActivatedAt !== null, await c.plans.allowance(account), primary ? await c.store.watch(primary.id) : null);
+    return { ...w, site_id: primary?.id ?? null, site_url: primary?.url ?? null, plan: c.plans.plan(account) };
   }
 
-  private async activate(account: Account, caller: ServiceCaller): Promise<ApiResponse> {
+  private async activate(c: Scoped, account: Account, caller: ServiceCaller): Promise<ApiResponse> {
     if (account.widgetActivatedAt === null) {
-      await this.d.store.updateAccount(account.id, { widgetActivatedAt: new Date() });
-      await this.d.store.audit({ accountId: account.id, actor: `service:${caller.service}`, action: "widget.activate" });
+      await c.store.updateAccount(account.id, { widgetActivatedAt: new Date() });
+      await c.store.audit({ accountId: account.id, actor: `service:${caller.service}`, action: "widget.activate" });
     }
-    return { status: 200, body: await this.widget((await this.d.store.accountById(account.id))!) };
+    return { status: 200, body: await this.widget(c, (await c.store.accountById(account.id))!) };
   }
 
-  private async siteList(account: Account) {
+  private async siteList(c: Scoped, account: Account) {
     const out = [];
-    for (const s of await this.d.store.sites(account.id)) {
-      const [last] = await this.d.store.history(s.id, 1);
+    for (const s of await c.store.sites(account.id)) {
+      const [last] = await c.store.history(s.id, 1);
       out.push({
         id: s.id, url: s.url, grade: last?.grade ?? null, points: last?.points ?? null,
-        checked_at: last?.createdAt.toISOString() ?? null, watch: watchSummary(await this.d.store.watch(s.id)),
+        checked_at: last?.createdAt.toISOString() ?? null, watch: watchSummary(await c.store.watch(s.id)),
       });
     }
     return out;
   }
 
-  private async startScan(account: Account, caller: ServiceCaller, raw: unknown, legacy: boolean): Promise<ApiResponse> {
+  private async startScan(c: Scoped, account: Account, caller: ServiceCaller, raw: unknown): Promise<ApiResponse> {
     const p = StartScan.safeParse(raw ?? {});
     if (!p.success) return invalid("Send the website address (url).");
-    const r = await this.d.scans.request(account, p.data.url, "manual", { requestedBy: `service:${caller.service}` });
+    const r = await c.scans.request(account, p.data.url, "manual", { requestedBy: `service:${caller.service}` });
     if (!r.ok) {
-      return { status: r.code === "limit_reached" ? 402 : 422, body: { error: r.code, message: r.error, allowance: await this.d.plans.allowance(account) } };
+      return { status: r.code === "limit_reached" ? 402 : 422, body: { error: r.code, message: r.error, allowance: await c.plans.allowance(account) } };
     }
-    if (!r.reused) await this.d.store.audit({ accountId: account.id, actor: `service:${caller.service}`, action: "scan.request", target: `site:${r.site.id}`, after: { scan_id: r.scan.id } });
+    if (!r.reused) await c.store.audit({ accountId: account.id, actor: `service:${caller.service}`, action: "scan.request", target: `site:${r.site.id}`, after: { scan_id: r.scan.id } });
 
-    // v2 callers (PHP portal) expect the finished report in this response.
-    let scan = r.scan;
-    if ((p.data.wait ?? legacy) && this.d.waitForScan && !hasReport(scan)) scan = (await this.d.waitForScan(scan.id, 120_000)) ?? scan;
-    const fresh = (await this.d.store.accountById(account.id))!;
-    return this.scanBody(fresh, scan, r.site.id, hasReport(scan) ? 200 : 202);
+    const scan = r.scan;
+    const fresh = (await c.store.accountById(account.id))!;
+    return this.scanBody(c, fresh, scan, r.site.id, hasReport(scan) ? 200 : 202);
   }
 
-  private async scanBody(account: Account, scan: Scan, siteId: number, status = 200): Promise<ApiResponse> {
+  private async scanBody(c: Scoped, account: Account, scan: Scan, siteId: number, status = 200): Promise<ApiResponse> {
     const extra = {
       scan_id: scan.id, site_id: siteId, scan_status: scan.status,
-      allowance: await this.d.plans.allowance(account), watch: watchSummary(await this.d.store.watch(siteId)),
+      allowance: await c.plans.allowance(account), watch: watchSummary(await c.store.watch(siteId)),
     };
     if (!hasReport(scan)) {
       const finished = !["queued", "running"].includes(scan.status);
       return { status, body: { ...extra, message: finished ? scan.error ?? "The check did not finish." : "We are checking the website. This takes about a minute." } };
     }
     // Shown at the CURRENT plan: upgrading unlocks the detail of past reports.
-    return { status, body: present(scan.report as Report, this.d.plans.plan(account), extra) };
+    return { status, body: present(scan.report as Report, c.plans.plan(account), extra) };
   }
 
-  private async scanReport(account: Account, scanId: number): Promise<ApiResponse> {
-    const scan = await this.d.store.scanForAccount(account.id, scanId);
+  private async scanReport(c: Scoped, account: Account, scanId: number): Promise<ApiResponse> {
+    const scan = await c.store.scanForAccount(account.id, scanId);
     if (!scan) return notFound("We could not find that report.");
-    return this.scanBody(account, scan, scan.siteId);
+    return this.scanBody(c, account, scan, scan.siteId);
   }
 
-  private async siteReport(account: Account, siteId: number): Promise<ApiResponse> {
-    const site = await this.d.store.siteForAccount(account.id, siteId);
+  private async siteReport(c: Scoped, account: Account, siteId: number): Promise<ApiResponse> {
+    const site = await c.store.siteForAccount(account.id, siteId);
     if (!site) return notFound("We could not find that website.");
-    const latest = await this.d.store.latestScan(siteId);
-    const plan = this.d.plans.plan(account);
+    const latest = await c.store.latestScan(siteId);
+    const plan = c.plans.plan(account);
     return {
       status: 200,
       body: {
         site: { id: siteId, url: site.url },
         report: latest ? present(latest.report as Report, plan, { scan_id: latest.id, scan_status: latest.status }) : null,
-        history: (await this.d.store.history(siteId, 12)).map((h) => ({ ...h, created_at: h.createdAt.toISOString(), createdAt: undefined })),
-        watch: watchSummary(await this.d.store.watch(siteId)),
-        watch_options: this.d.plans.watchFrequencies(plan),
-        allowance: await this.d.plans.allowance(account),
+        history: (await c.store.history(siteId, 12)).map((h) => ({ ...h, created_at: h.createdAt.toISOString(), createdAt: undefined })),
+        watch: watchSummary(await c.store.watch(siteId)),
+        watch_options: c.plans.watchFrequencies(plan),
+        allowance: await c.plans.allowance(account),
       },
     };
   }
 
-  private async setWatch(account: Account, caller: ServiceCaller, siteId: number, raw: unknown): Promise<ApiResponse> {
-    const site = await this.d.store.siteForAccount(account.id, siteId);
+  private async setWatch(c: Scoped, account: Account, caller: ServiceCaller, siteId: number, raw: unknown): Promise<ApiResponse> {
+    const site = await c.store.siteForAccount(account.id, siteId);
     if (!site) return notFound("We could not find that website.");
     const p = SetWatch.safeParse(raw ?? {});
     if (!p.success) return invalid("Send on (true or false) and frequency (hourly, daily or weekly).");
-    const before = watchSummary(await this.d.store.watch(siteId));
-    const e = await this.d.watch.configure(account, site, p.data.on, p.data.frequency);
+    const before = watchSummary(await c.store.watch(siteId));
+    const e = await c.watch.configure(account, site, p.data.on, p.data.frequency);
     if (e) return { status: 402, body: { error: "plan_limit", message: e } };
-    const after = watchSummary(await this.d.store.watch(siteId));
-    await this.d.store.audit({ accountId: account.id, actor: `service:${caller.service}`, action: "watch.configure", target: `site:${siteId}`, before, after });
+    const after = watchSummary(await c.store.watch(siteId));
+    await c.store.audit({ accountId: account.id, actor: `service:${caller.service}`, action: "watch.configure", target: `site:${siteId}`, before, after });
     return { status: 200, body: { watch: after } };
   }
 
-  private async alerts(account: Account, siteId: number): Promise<ApiResponse> {
-    if (!(await this.d.store.siteForAccount(account.id, siteId))) return notFound("We could not find that website.");
-    const rows = await this.d.store.events(siteId, 50);
+  private async alerts(c: Scoped, account: Account, siteId: number): Promise<ApiResponse> {
+    if (!(await c.store.siteForAccount(account.id, siteId))) return notFound("We could not find that website.");
+    const rows = await c.store.events(siteId, 50);
     return {
       status: 200,
       body: {
@@ -255,18 +284,18 @@ export class PortalApi {
     };
   }
 
-  private async setPlan(account: Account, caller: ServiceCaller, raw: unknown): Promise<ApiResponse> {
+  private async setPlan(c: Scoped, account: Account, caller: ServiceCaller, raw: unknown): Promise<ApiResponse> {
     const p = SetPlan.safeParse(raw ?? {});
     if (!p.success) return invalid("expires_at must be a date.");
     const pkg = p.data.package ? p.data.package : null;
     const exp = p.data.expires_at ? new Date(p.data.expires_at.includes("T") ? p.data.expires_at : p.data.expires_at.replace(" ", "T") + "Z") : null;
     if (exp && Number.isNaN(exp.getTime())) return invalid("expires_at must be a date.");
-    const acct = await this.d.plans.applyPortalPackage(account, pkg, exp);
-    await this.d.store.audit({
+    const acct = await c.plans.applyPortalPackage(account, pkg, exp);
+    await c.store.audit({
       accountId: account.id, actor: `service:${caller.service}`, action: "plan.portal_package",
       before: { plan: account.plan, package: account.portalPackage }, after: { plan: acct.plan, package: acct.portalPackage },
     });
-    return { status: 200, body: { plan: this.d.plans.plan(acct), package: pkg, allowance: await this.d.plans.allowance(acct) } };
+    return { status: 200, body: { plan: c.plans.plan(acct), package: pkg, allowance: await c.plans.allowance(acct) } };
   }
 }
 

@@ -16,12 +16,23 @@ import { ServiceTokenVerifier } from "@/lib/auth/service-token";
 import { GraderStore } from "@/lib/service/store";
 import { PlanService } from "@/lib/service/plans";
 import { ScanService, type CrawlerFactory } from "@/lib/service/scan-service";
+import { WatchService, type WatchDeps } from "@/lib/service/watch-service";
 import { SiteCrawler } from "@/lib/grader/crawler";
 
 export async function testDb(): Promise<Db> {
   const client = new PGlite();
   const db = drizzle(client, { schema });
   await migrate(db, { migrationsFolder: "./drizzle" });
+  // PGlite runs as a superuser, which skips row-level security. Account-scoped
+  // work switches to this ordinary role (GraderStore tenantRole) so RLS applies,
+  // as it does in production where the app never connects as a superuser.
+  await client.exec(`
+    create role analyzer_app nologin;
+    grant usage on schema public to analyzer_app;
+    grant select, insert, update, delete on all tables in schema public to analyzer_app;
+    grant usage, select on all sequences in schema public to analyzer_app;
+    grant execute on all functions in schema public to analyzer_app;
+  `);
   return db as unknown as Db;
 }
 
@@ -76,13 +87,19 @@ export function crawlerFactory(pages: Record<string, Page>, log: string[] = []):
   return (max) => new SiteCrawler({ maxPages: max, fetcher: fakeWeb(pages, log) });
 }
 
-export async function services(pages: Record<string, Page> = goodSite(), opts: { freeScanLimit?: number } = {}) {
+export async function services(pages: Record<string, Page> = goodSite(), opts: { freeScanLimit?: number; watch?: WatchDeps } = {}) {
   const db = await testDb();
-  const store = new GraderStore(db);
-  const plans = new PlanService(store, { freeScanLimit: opts.freeScanLimit ?? 10 });
+  const store = new GraderStore(db, { tenantRole: "analyzer_app" });
   const queue = new FakeQueue();
-  const scans = new ScanService(store, plans, crawlerFactory(pages), queue);
-  return { db, store, plans, queue, scans };
+  const crawlers = crawlerFactory(pages);
+  const watchDeps = opts.watch ?? { fetcher: fakeWeb(pages), certDays: async () => 90 };
+  /** Same wiring as server/services.ts: services bound to a (scoped) store. */
+  const scoped = (st: GraderStore) => {
+    const plans = new PlanService(st, { freeScanLimit: opts.freeScanLimit ?? 10 });
+    return { store: st, plans, scans: new ScanService(st, plans, crawlers, queue), watch: new WatchService(st, plans, watchDeps) };
+  };
+  const { plans, scans } = scoped(store);
+  return { db, store, plans, queue, scans, scoped };
 }
 
 /** Local RS256 keys standing in for Core's JWKS. */
