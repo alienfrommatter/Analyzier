@@ -100,7 +100,7 @@ It measures:
 - uncaught script errors
 - the site's own files that fail to load
 
-Two checks come from it: `ease.no_errors` and `trust.files_load`. With the browser test the report has 89 checks; the rules version is `2026.12.2`.
+Two checks come from it: `ease.no_errors` and `trust.files_load`. With the browser test the report has 89 checks. Rules version `2026.12.2` added them; `2026.12.3` added the Lighthouse fallback.
 
 **SSRF design (blueprint 14 §10).** The browser has no network of its own:
 - All its traffic goes through a proxy inside the worker (`src/lib/net/egress-proxy.ts`). The proxy:
