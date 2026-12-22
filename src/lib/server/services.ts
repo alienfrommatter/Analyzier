@@ -10,7 +10,12 @@ import { PgBossQueue } from "../jobs/queue";
 import { PortalApi } from "../api/portal-api";
 import { PublicApi } from "../api/public-api";
 import { StaffApi } from "../api/staff-api";
+import { ServiceCallers } from "../auth/callers";
+import { CoreServiceKeyVerifier } from "../auth/core-service-key";
+import { CoreUserClient } from "../auth/core-user";
 import { ServiceTokenVerifier } from "../auth/service-token";
+import { CrmTaskClient } from "../service/crm-tasks";
+import { allNotifiers, communicationsNotifier, MonitoringReporter } from "../service/hivenest-services";
 import { portalNotifier } from "../service/notifier";
 import { PlanService } from "../service/plans";
 import { defaultCrawlerFactory, ScanService } from "../service/scan-service";
@@ -25,7 +30,13 @@ function build() {
   const store = new GraderStore(dbs.system, { tenantDb: dbs.tenant });
   const queue = new PgBossQueue(c.DATABASE_URL);
   const crawlers = defaultCrawlerFactory(c.PAGESPEED_API_KEY, { enabled: c.ANALYZER_BROWSER, lighthouse: c.ANALYZER_LIGHTHOUSE, executablePath: c.ANALYZER_BROWSER_PATH || undefined });
-  const notifier = portalNotifier(store, c.CLIENT_PORTAL_WEBHOOK_URL, c.ANALYZER_PORTAL_TOKEN);
+  // Watch alerts: portal organisations through the portal; signed-in people by email through Communications.
+  const link = (url: string) => (url && c.ANALYZER_SERVICE_KEY ? { url, key: c.ANALYZER_SERVICE_KEY } : null);
+  const notifier = allNotifiers(
+    portalNotifier(store, c.CLIENT_PORTAL_WEBHOOK_URL, c.ANALYZER_PORTAL_TOKEN),
+    communicationsNotifier(store, link(c.COMMUNICATIONS_URL), c.ANALYZER_ALERT_TEMPLATE),
+  );
+  const monitoring = new MonitoringReporter(link(c.MONITORING_URL), c.MONITORING_COMPONENT_KEY);
   /** Services bound to one store: the system store, or an account-scoped one. */
   const scoped = (st: GraderStore) => {
     const plans = new PlanService(st, {
@@ -34,7 +45,11 @@ function build() {
     return { store: st, plans, scans: new ScanService(st, plans, crawlers, queue), watch: new WatchService(st, plans, { notifier }) };
   };
   const { plans, scans, watch } = scoped(store);
-  const tokens = ServiceTokenVerifier.fromCore(c.CORE_AUTH_URL, c.CORE_ISSUER);
+  // Service callers: Core service keys (checked by Core); signed tokens only if Core publishes keys.
+  const tokens = new ServiceCallers(
+    new CoreServiceKeyVerifier(c.CORE_AUTH_URL),
+    c.CORE_JWKS_URL ? ServiceTokenVerifier.fromJwks(c.CORE_JWKS_URL, c.CORE_ISSUER ?? null) : null,
+  );
   const waitForScan = async (scanId: number, ms: number): Promise<Scan | null> => {
     const until = Date.now() + ms;
     while (Date.now() < until) {
@@ -45,10 +60,10 @@ function build() {
     return store.scanById(scanId);
   };
   return {
-    config: c, db, store, plans, queue, scans, watch,
-    portalApi: new PortalApi({ tokens, store, scoped, waitForScan }),
+    config: c, db, store, plans, queue, scans, watch, monitoring,
+    portalApi: new PortalApi({ tokens, store, scoped, waitForScan, crm: new CrmTaskClient(c.CRM_URL) }),
     staffApi: new StaffApi({ tokens, store }),
-    publicApi: new PublicApi({ store, scoped, guestSecret: c.GUEST_HASH_SECRET }),
+    publicApi: new PublicApi({ store, scoped, guestSecret: c.GUEST_HASH_SECRET, users: new CoreUserClient(c.CORE_AUTH_URL, c.ANALYZER_CORE_SERVICE_CODES) }),
   };
 }
 

@@ -7,6 +7,7 @@
  */
 import type { NextRequest } from "next/server";
 import { getServices } from "@/lib/server/services";
+import { credentialOf } from "@/lib/auth/callers";
 import { clientIp, corsHeaders, json, readJson, safeError } from "@/lib/http/route-helpers";
 
 export const runtime = "nodejs";
@@ -23,10 +24,10 @@ async function handle(req: NextRequest, ctx: Ctx) {
     const body = await readJson(req);
     const isStaff = path === "staff" || path.startsWith("staff/");
     const r = isPublic
-      ? await s.publicApi.handle(req.method, path, clientIp(req, s.config.TRUST_PROXY), body)
+      ? await s.publicApi.handle(req.method, path, clientIp(req, s.config.TRUST_PROXY), body, req.headers.get("authorization"))
       : isStaff
-        ? await s.staffApi.handle(req.method, path, req.headers.get("authorization"), req.nextUrl.searchParams)
-        : await s.portalApi.handle(req.method, path, req.headers.get("authorization"), body, false);
+        ? await s.staffApi.handle(req.method, path, credentialOf(req.headers), req.nextUrl.searchParams)
+        : await s.portalApi.handle(req.method, path, credentialOf(req.headers), body, false, req.headers.get("x-core-user-session"));
     return json(r.status, r.body, cors);
   } catch (e) {
     return safeError(e, cors);

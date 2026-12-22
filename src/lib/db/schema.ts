@@ -16,6 +16,8 @@ export const accounts = pgTable("grader_accounts", {
   kind: varchar("kind", { length: 16 }).notNull().default("individual"),
   source: varchar("source", { length: 32 }).notNull().default("standalone"),
   displayName: varchar("display_name", { length: 191 }),
+  /** Signed-in people only (from Core at sign-in): where Website Watch alerts go via Communications. */
+  contactEmail: varchar("contact_email", { length: 254 }),
   plan: varchar("plan", { length: 16 }).notNull().default("free"),
   planSource: varchar("plan_source", { length: 32 }).notNull().default("analyzer"),
   portalPackage: varchar("portal_package", { length: 64 }),
@@ -139,6 +141,11 @@ export const findings = pgTable(
     firstSeenAt: ts("first_seen_at").notNull(),
     lastSeenAt: ts("last_seen_at").notNull(),
     resolvedAt: ts("resolved_at"),
+    /** CRM owns the work (blueprint 14 §13): the CRM task made from this finding, if any. */
+    crmTaskId: varchar("crm_task_id", { length: 64 }),
+    /** null | creating | linked: "creating" claims the finding so a repeat never makes a second task. */
+    crmTaskState: varchar("crm_task_state", { length: 16 }),
+    crmTaskAt: ts("crm_task_at"),
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },
   (t) => [

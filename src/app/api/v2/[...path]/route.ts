@@ -5,6 +5,7 @@
  * Retire once the Client Portal is rebuilt in Next.js and uses /api/v1.
  */
 import type { NextRequest } from "next/server";
+import { credentialOf } from "@/lib/auth/callers";
 import { getServices } from "@/lib/server/services";
 import { json, readJson, safeError } from "@/lib/http/route-helpers";
 
@@ -15,7 +16,7 @@ export const maxDuration = 150;
 async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
   try {
     const path = (await ctx.params).path.join("/");
-    const r = await getServices().portalApi.handle(req.method, path, req.headers.get("authorization"), await readJson(req), true);
+    const r = await getServices().portalApi.handle(req.method, path, credentialOf(req.headers), await readJson(req), true);
     return json(r.status, r.body);
   } catch (e) {
     return safeError(e);

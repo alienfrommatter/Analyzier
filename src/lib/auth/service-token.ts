@@ -20,9 +20,9 @@ export class AuthError extends Error {}
 export class ServiceTokenVerifier {
   constructor(private readonly keys: JWTVerifyGetKey, private readonly issuer: string | null = null) {}
 
-  static fromCore(coreAuthUrl: string, issuer?: string): ServiceTokenVerifier {
-    const base = coreAuthUrl.replace(/\/+$/, "");
-    return new ServiceTokenVerifier(createRemoteJWKSet(new URL(`${base}/.well-known/jwks.json`), { timeoutDuration: 5000, cooldownDuration: 30_000 }), issuer ?? base);
+  /** For Core's planned token service; Core today issues service keys (auth/core-service-key.ts). */
+  static fromJwks(jwksUrl: string, issuer: string | null): ServiceTokenVerifier {
+    return new ServiceTokenVerifier(createRemoteJWKSet(new URL(jwksUrl), { timeoutDuration: 5000, cooldownDuration: 30_000 }), issuer);
   }
 
   /** Throws AuthError for anything but a valid, unexpired, correctly signed token. */

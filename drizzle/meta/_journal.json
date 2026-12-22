@@ -29,6 +29,20 @@
       "when": 1797920374775,
       "tag": "0003_findings_row_level_security",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797960810175,
+      "tag": "0004_contact_email",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797960973282,
+      "tag": "0005_finding_crm_task",
+      "breakpoints": true
     }
   ]
 }

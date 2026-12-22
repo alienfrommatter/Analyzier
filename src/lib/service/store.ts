@@ -69,7 +69,7 @@ export interface NewScan {
 
 export type ScanUpdate = Partial<Pick<Scan, "status" | "countsTowardLimit" | "points" | "grade" | "report" | "error" | "rulesVersion" | "startedAt" | "finishedAt">>;
 
-export type AccountUpdate = Partial<Pick<Account, "kind" | "displayName" | "plan" | "planSource" | "portalPackage" | "planExpiresAt" | "widgetActivatedAt">>;
+export type AccountUpdate = Partial<Pick<Account, "kind" | "displayName" | "contactEmail" | "plan" | "planSource" | "portalPackage" | "planExpiresAt" | "widgetActivatedAt">>;
 export type WatchUpdate = Partial<Pick<Watch, "enabled" | "frequency" | "nextRunAt" | "lastRunAt" | "lastStatus" | "baseline">>;
 
 export interface StoreOptions {
@@ -284,15 +284,16 @@ export class GraderStore {
     return rows.map((r) => r.siteId);
   }
 
-  async addEvent(siteId: number, kind: string, severity: string, message: string, url: string | null = null, details: Record<string, unknown> = {}): Promise<void> {
-    await this.db.insert(watchEvents).values({
+  async addEvent(siteId: number, kind: string, severity: string, message: string, url: string | null = null, details: Record<string, unknown> = {}): Promise<number> {
+    const [row] = await this.db.insert(watchEvents).values({
       siteId,
       kind: kind.slice(0, 24),
       severity,
       url: url ? url.slice(0, 2048) : null,
       message: message.slice(0, 500),
       details: Object.keys(details).length ? details : null,
-    });
+    }).returning({ id: watchEvents.id });
+    return Number(row.id);
   }
 
   events(siteId: number, limit = 20): Promise<WatchEvent[]> {
@@ -313,6 +314,27 @@ export class GraderStore {
   async insertFinding(f: NewFinding): Promise<Finding> {
     const [row] = await this.db.insert(findings).values(f).returning();
     return row;
+  }
+
+  /**
+   * Claim a finding for making its CRM task. True only for one caller: not yet
+   * linked and not being made (a claim older than staleBefore is taken over,
+   * for a request that died half way).
+   */
+  async claimCrmTask(findingId: number, staleBefore: Date): Promise<boolean> {
+    const rows = await this.db
+      .update(findings)
+      .set({ crmTaskState: "creating", crmTaskAt: new Date() })
+      .where(and(eq(findings.id, findingId), isNull(findings.crmTaskId),
+        or(isNull(findings.crmTaskState), and(eq(findings.crmTaskState, "creating"), lte(findings.crmTaskAt, staleBefore)))))
+      .returning({ id: findings.id });
+    return rows.length === 1;
+  }
+
+  async linkCrmTask(findingId: number, taskId: string | null): Promise<void> {
+    await this.db.update(findings)
+      .set(taskId ? { crmTaskId: taskId.slice(0, 64), crmTaskState: "linked", crmTaskAt: new Date() } : { crmTaskState: null, crmTaskAt: null })
+      .where(eq(findings.id, findingId));
   }
 
   async updateFinding(id: number, f: FindingUpdate): Promise<void> {

@@ -14,6 +14,10 @@ const schema = z.object({
   CORE_AUTH_URL: z.string().url(),
   /** Expected token issuer; checked when the token carries one. */
   CORE_ISSUER: z.string().optional(),
+  /** Only if Core publishes signed service tokens; Core today uses service keys. */
+  /** Core service codes that mean "the Analyzer" in an organisation's subscriptions (paid plan). */
+  ANALYZER_CORE_SERVICE_CODES: list("analyzer"),
+  CORE_JWKS_URL: z.string().url().optional().or(z.literal("").transform(() => undefined)),
   PAGESPEED_API_KEY: z.string().default(""),
   /** Real-browser test in the worker (Chromium through the guarded proxy). */
   ANALYZER_BROWSER: z.enum(["on", "off"]).default("on").transform((v) => v === "on"),
@@ -24,6 +28,16 @@ const schema = z.object({
   GRADER_FREE_SCAN_LIMIT: z.coerce.number().int().min(1).default(10),
   GRADER_FREE_SCAN_PERIOD: z.enum(["lifetime", "month"]).default("lifetime"),
   GRADER_PORTAL_PAID_PACKAGES: list("business,business-plus,business-pro,ecosystem,full-service"),
+  /** The Analyzer's own Core service key (hnsp_...), for calls to Communications, Monitoring and CRM. */
+  ANALYZER_SERVICE_KEY: z.string().default(""),
+  /** Communications service (Watch alert emails to signed-in people); empty = off. */
+  COMMUNICATIONS_URL: z.string().default(""),
+  ANALYZER_ALERT_TEMPLATE: z.string().default("analyzer.website_watch_alert"),
+  /** Monitoring service (worker heartbeat and failed checks); empty = off. */
+  MONITORING_URL: z.string().default(""),
+  MONITORING_COMPONENT_KEY: z.string().default("analyzer"),
+  /** CRM (Crm-Api) base, for "add this problem to the task list"; empty = off. */
+  CRM_URL: z.string().default(""),
   CLIENT_PORTAL_WEBHOOK_URL: z.string().default(""),
   ANALYZER_PORTAL_TOKEN: z.string().default(""),
   /** Browser origins allowed to call the public scanner API (e.g. the analyzer-dashboard). */

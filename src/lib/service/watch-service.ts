@@ -27,6 +27,8 @@ const ERROR_RETRY_SECONDS = 900;
 const SUSPICIOUS = /(coinhive|cryptoloot|jsecoin|\.tk$|\.top$|\.xyz$)/i;
 
 export interface WatchEventOut {
+  /** The stored alert's id (stable: used to drop duplicate notifications). */
+  id?: number;
   kind: string;
   severity: Problem;
   message: string;
@@ -215,8 +217,8 @@ export class WatchService {
   }
 
   private async event(site: Site, kind: string, severity: Problem, message: string, url: string | null = null, details: Record<string, unknown> = {}): Promise<WatchEventOut> {
-    await this.store.addEvent(site.id, kind, severity, message, url, details);
-    const e = { kind, severity, message, url, details };
+    const id = await this.store.addEvent(site.id, kind, severity, message, url, details);
+    const e = { id, kind, severity, message, url, details };
     if (this.notifier) {
       try {
         await this.notifier(site, e);

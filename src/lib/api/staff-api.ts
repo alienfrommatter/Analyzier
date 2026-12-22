@@ -12,7 +12,8 @@
  * Viewing a finding's evidence is written to the audit log. Inputs pass zod.
  */
 import { z } from "zod";
-import { AuthError, type ServiceCaller, type ServiceTokenVerifier } from "../auth/service-token";
+import type { CallerVerifier } from "../auth/callers";
+import { AuthError, type ServiceCaller } from "../auth/service-token";
 import { AREAS } from "../grader/checks";
 import type { Report } from "../grader/types";
 import type { FindingRow, GraderStore } from "../service/store";
@@ -40,7 +41,7 @@ const ListQuery = z.object({
 export const STATUS_WORDS: Record<string, string> = { open: "Open", reopened: "Came back", resolved: "Fixed" };
 
 export interface StaffApiDeps {
-  tokens: ServiceTokenVerifier;
+  tokens: CallerVerifier;
   /** System-scope store (all accounts). */
   store: GraderStore;
 }

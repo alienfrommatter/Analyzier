@@ -135,3 +135,89 @@ describe("portal API: the client journey", () => {
     expect(rows.map((r) => r.action)).toContain("plan.portal_package");
   });
 });
+
+// ------------------------------------------------------------- CRM tasks
+import { CrmTaskClient } from "@/lib/service/crm-tasks";
+
+describe("portal API: a problem becomes a CRM task", () => {
+  const ORG = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const SESSION = "b".repeat(43);
+  const TASK = "12345678-1234-4234-8234-123456789abc";
+
+  /** Stands in for Crm-Api POST /v1/crm/organisations/{org}/tasks. */
+  function fakeCrm(answer: () => Response | Promise<Response>) {
+    const calls: { url: string; auth: string | null; body: any }[] = [];
+    const send = (async (url: string, init: RequestInit) => {
+      calls.push({ url: String(url), auth: new Headers(init.headers).get("Authorization"), body: JSON.parse(String(init.body)) });
+      return answer();
+    }) as typeof fetch;
+    return { send, calls };
+  }
+
+  async function withFinding(crm: ReturnType<typeof fakeCrm>) {
+    const s = await services(goodSite());
+    const kit = await tokenKit();
+    const api = new PortalApi({ tokens: kit.verifier, store: s.store, scoped: s.scoped, crm: new CrmTaskClient("https://crm.test", crm.send) });
+    const auth = await kit.sign({ service: "client-portal", scope: `${R} ${W}` });
+    const start = await api.handle("POST", `/orgs/${ORG}/scans`, auth, { url: "https://example.co.za" });
+    expect(start.status).toBe(202);
+    await s.scans.run(s.queue.ids[0]);
+    const site = (await s.store.findingsForSite((start.body as { site_id: number }).site_id))[0];
+    expect(site).toBeDefined();
+    const path = `/orgs/${ORG}/sites/${site.siteId}/findings/${site.checkId}/crm-task`;
+    return { ...s, api, auth, path, finding: site };
+  }
+
+  it("creates the task in CRM as the signed-in person, links it, and never makes a second one", async () => {
+    const crm = fakeCrm(() => new Response(JSON.stringify({ id: TASK, title: "x" }), { status: 201 }));
+    const { api, auth, path, store, finding } = await withFinding(crm);
+    const r = await api.handle("POST", path, auth, null, false, SESSION);
+    expect(r).toEqual({ status: 201, body: { crm_task_id: TASK, created: true } });
+    expect(crm.calls[0].url).toBe(`https://crm.test/v1/crm/organisations/${ORG}/tasks`);
+    expect(crm.calls[0].auth).toBe(`Bearer ${SESSION}`);
+    expect(crm.calls[0].body).toMatchObject({ source_type: "analyzer_finding", title: `Website: ${finding.label}` });
+    expect(["low", "normal", "high", "urgent"]).toContain(crm.calls[0].body.priority);
+    expect((await api.handle("POST", path, auth, null, false, SESSION)).body).toEqual({ crm_task_id: TASK, created: false });
+    expect(crm.calls).toHaveLength(1);
+    expect((await store.findingsForSite(finding.siteId)).find((f) => f.id === finding.id)).toMatchObject({ crmTaskId: TASK, crmTaskState: "linked" });
+  });
+
+  it("two requests at once make one task", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const crm = fakeCrm(async () => (await gate, new Response(JSON.stringify({ id: TASK }), { status: 201 })));
+    const { api, auth, path } = await withFinding(crm);
+    const first = api.handle("POST", path, auth, null, false, SESSION);
+    await new Promise((r) => setTimeout(r, 50));
+    const second = await api.handle("POST", path, auth, null, false, SESSION);
+    expect(second.status).toBe(409);
+    release();
+    expect((await first).status).toBe(201);
+    expect(crm.calls).toHaveLength(1);
+  });
+
+  it("CRM saying no releases the claim with a plain reason; an unknown outcome keeps it", async () => {
+    const answers = [new Response(JSON.stringify({ detail: "Action 'crm.task.create' requires approval." }), { status: 403 })];
+    const crm = fakeCrm(() => answers.shift() ?? new Response(JSON.stringify({ id: TASK }), { status: 201 }));
+    const { api, auth, path } = await withFinding(crm);
+    const no = await api.handle("POST", path, auth, null, false, SESSION);
+    expect(no).toMatchObject({ status: 403, body: { message: expect.stringMatching(/approval/) } });
+    expect((await api.handle("POST", path, auth, null, false, SESSION)).status).toBe(201); // claim was released
+
+    const down = fakeCrm(() => { throw new TypeError("fetch failed"); });
+    const d = await withFinding(down);
+    expect((await d.api.handle("POST", d.path, d.auth, null, false, SESSION)).status).toBe(502);
+    expect((await d.api.handle("POST", d.path, d.auth, null, false, SESSION)).status).toBe(409); // kept: CRM may have made it
+  });
+
+  it("needs the person's session, a Core organisation id and the scan scope", async () => {
+    const crm = fakeCrm(() => new Response(JSON.stringify({ id: TASK }), { status: 201 }));
+    const { api, auth, path } = await withFinding(crm);
+    expect((await api.handle("POST", path, auth, null, false, null)).status).toBe(401);
+    const kit = await tokenKit();
+    const readOnly = new PortalApi({ tokens: kit.verifier, store: (await services()).store, scoped: (await services()).scoped, crm: new CrmTaskClient("https://crm.test", crm.send) });
+    expect((await readOnly.handle("POST", path, await kit.sign({ service: "client-portal", scope: R }), null, false, SESSION)).status).toBe(401);
+    expect((await api.handle("POST", path.replace(ORG, "acme"), auth, null, false, SESSION)).status).toBe(422);
+    expect(crm.calls).toHaveLength(0);
+  });
+});

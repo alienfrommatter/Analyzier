@@ -74,3 +74,88 @@ describe("Website Watch", () => {
     expect(await watch.runDue()).toBe(0);
   });
 });
+
+// ------------------------------------------------- Communications and Monitoring
+import { allNotifiers, communicationsNotifier, MonitoringReporter } from "@/lib/service/hivenest-services";
+
+/** Records what would reach a HiveNest service; answers like Communications/Monitoring do. */
+function fakeService(answer: (path: string) => Response) {
+  const calls: { url: string; key: string | null; body: any }[] = [];
+  const send = (async (url: string, init: RequestInit) => {
+    calls.push({ url: String(url), key: new Headers(init.headers).get("X-Service-Principal-Key"), body: JSON.parse(String(init.body)) });
+    return answer(new URL(String(url)).pathname);
+  }) as typeof fetch;
+  return { send, calls };
+}
+const KEY = "hnsp_0a1b2c3d_" + "k".repeat(64);
+
+describe("Watch alerts through Communications", () => {
+  async function standalone(email: string | null) {
+    const s = await services(goodSite());
+    const acct = await s.store.account("core-user:11111111-2222-4333-8444-555555555555");
+    if (email) await s.store.updateAccount(acct.id, { contactEmail: email });
+    const site = await s.store.site(acct.id, `${B}/`);
+    return { ...s, acct, site };
+  }
+  const accepted = () => new Response(JSON.stringify({ message: { status: "queued" }, attempt: { outcome: "sent" }, duplicate: false }), { status: 202 });
+
+  it("emails a signed-in person through Communications with a stable idempotency key", async () => {
+    const { store, plans, acct, site } = await standalone("alice@example.test");
+    const comms = fakeService(accepted);
+    const pages = goodSite();
+    const watch = new WatchService(store, plans, { fetcher: fakeWeb(pages), certDays: async () => 90,
+      notifier: communicationsNotifier(store, { url: "https://comms.test/", key: KEY }, "analyzer.website_watch_alert", comms.send) });
+    await watch.configure(acct, site, true, "weekly");
+    await watch.check(site.id);
+    pages[`${B}/`] = { status: 0 };
+    await watch.check(site.id);
+    expect(comms.calls).toHaveLength(1);
+    const c = comms.calls[0];
+    expect(c.url).toBe("https://comms.test/v1/communications/messages");
+    expect(c.key).toBe(KEY);
+    expect(c.body).toMatchObject({
+      message_type: "transactional", channel: "email", template_key: "analyzer.website_watch_alert",
+      recipient_reference: "alice@example.test", business_reference: `website_watch:${site.id}`,
+      variables: { website: `${B}/`, severity: "critical" },
+    });
+    expect(c.body.idempotency_key).toMatch(/^analyzer-watch-\d+$/);
+  });
+
+  it("sends nothing for portal organisations, people without an email, or when not configured", async () => {
+    const comms = fakeService(accepted);
+    const org = await setup();
+    const n1 = communicationsNotifier(org.store, { url: "https://comms.test", key: KEY }, undefined, comms.send);
+    await n1(org.site, { kind: "down", severity: "critical", message: "x", url: null, details: {} });
+    const noEmail = await standalone(null);
+    await communicationsNotifier(noEmail.store, { url: "https://comms.test", key: KEY }, undefined, comms.send)(noEmail.site, { kind: "down", severity: "critical", message: "x", url: null, details: {} });
+    const withEmail = await standalone("a@example.test");
+    await communicationsNotifier(withEmail.store, null, undefined, comms.send)(withEmail.site, { kind: "down", severity: "critical", message: "x", url: null, details: {} });
+    expect(comms.calls).toHaveLength(0);
+  });
+
+  it("one notifier failing does not stop the next", async () => {
+    const seen: string[] = [];
+    const n = allNotifiers(async () => { throw new Error("portal down"); }, async (_s, e) => void seen.push(e.kind));
+    const { site } = await standalone(null);
+    await n(site, { kind: "down", severity: "critical", message: "x", url: null, details: {} });
+    expect(seen).toEqual(["down"]);
+  });
+});
+
+describe("Monitoring", () => {
+  it("reports observations with the Analyzer's key, and never throws", async () => {
+    const mon = fakeService(() => new Response("{}", { status: 202 }));
+    const r = new MonitoringReporter({ url: "https://mon.test", key: KEY }, "analyzer", mon.send);
+    expect(await r.report("worker_heartbeat", "healthy", 3)).toBe(true);
+    expect(mon.calls[0].url).toBe("https://mon.test/v1/monitoring/ingest");
+    expect(mon.calls[0].body).toMatchObject({ component_key: "analyzer", check_key: "worker_heartbeat", status: "healthy", metric_value: 3 });
+    expect(mon.calls[0].body.event_id).toMatch(/^analyzer-/);
+    expect(new Date(mon.calls[0].body.observed_at).getTime()).not.toBeNaN();
+
+    const notRegistered = new MonitoringReporter({ url: "https://mon.test", key: KEY }, "analyzer", fakeService(() => new Response("{}", { status: 404 })).send);
+    expect(await notRegistered.report("scan_engine", "unhealthy")).toBe(false);
+    const down = new MonitoringReporter({ url: "https://mon.test", key: KEY }, "analyzer", (async () => { throw new TypeError("fetch failed"); }) as typeof fetch);
+    expect(await down.report("scan_engine", "unhealthy")).toBe(false);
+    expect(await new MonitoringReporter(null).report("x", "healthy")).toBe(false);
+  });
+});

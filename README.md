@@ -23,6 +23,37 @@ The service has **no screens of its own**. People use it through:
 - **AWEN**: when a client website (R1) goes live, the Analyzer runs one free first check
 - **HiveNest staff**: the Findings screen in analyzer-dashboard (`/api/v1/staff/...`), later Staff CRM
 
+## How it connects to the rest of HiveNest
+
+Core Identity decides who is calling. Every other service is optional, and the Analyzer keeps working when it isn't set up or is down.
+
+| Direction | Service | What happens | How it is protected |
+|---|---|---|---|
+| in | Client Portal, Clarus, AWEN | widget, reports, Watch, first check when an R1 site goes live (`/api/v1/orgs/...`) | Core service key (`X-Service-Principal-Key`, or `Authorization: Bearer hnsp_...`), checked with Core and cached 60 s; scopes `analyzer:read:report`, `analyzer:write:scan`, `analyzer:write:plan` |
+| in | analyzer-dashboard, Staff CRM | Findings history (`/api/v1/staff/...`) | Core service key, scope `analyzer:read:findings` |
+| in | analyzer-dashboard | public check page, for guests and signed-in people (`/api/v1/public/...`) | guests: per-IP rate limit (the IP is hashed); signed in: the person's Core session, sent by the dashboard's server |
+| out | Core Identity | checks service keys (`/v1/auth/service-principals/validate`) and signed-in people (`/v1/auth/me`, their organisations and services) | if Core can't be reached, callers get **503** with `Retry-After`; never a guessed yes |
+| out | Communications | Website Watch alert emails for people who signed up on the public page (portal organisations are told through the Client Portal) | Analyzer's own key, `communications.send`; idempotency key `analyzer-watch-<event id>` |
+| out | Monitoring | `scan_engine` and `worker_heartbeat` health | Analyzer's own key, `monitoring.ingest`; never stops a check |
+| out | CRM | "add this problem to our task list" | the **signed-in person's** Core session (CRM only creates tasks for people); the finding keeps the task id, so it can't be added twice |
+| none | Payments | — | the Analyzer never takes money. A purchase becomes a Core subscription (service code `analyzer`) or the entitlement `analyzer.unlimited`, and the Analyzer reads that from Core |
+
+### What each service's owner sets up
+
+- **Core Identity**
+  - Service principals with keys:
+    - `client-portal`: `analyzer:read:report analyzer:write:scan analyzer:write:plan`
+    - `clarus` and `awen`: `analyzer:read:report analyzer:write:scan`
+    - `analyzer-dashboard` and `staff-crm`: `analyzer:read:findings`
+    - `analyzer` (the Analyzer's own key, `ANALYZER_SERVICE_KEY`): `communications.send monitoring.ingest`
+  - Add the dashboard's address to `HN_CORS_ALLOWED_ORIGINS`, because people sign in from the browser straight to Core.
+  - Paid plan: a service with code `analyzer` (or an entitlement `analyzer.unlimited`) that the organisation subscribes to.
+- **Communications:** an approved template `analyzer.website_watch_alert` (email, `en`) using `{{website}}`, `{{what_happened}}`, `{{severity}}` and `{{page}}`.
+- **Monitoring:** component `analyzer` with the checks `scan_engine` and `worker_heartbeat`.
+- **CRM:** nothing extra. The person needs `organisation.update` in Core. If the organisation has an approval policy for creating tasks, CRM applies it and the Analyzer passes on its message.
+- **Client Portal:** to offer "add to task list", call `POST /api/v1/orgs/{core organisation id}/sites/{site id}/findings/{check id}/crm-task` with its service key, plus the signed-in person's Core session in `X-Core-User-Session`.
+- **Storefront:** the page in `NEXT_PUBLIC_ANALYZER_UPGRADE_URL` (in the dashboard) where people buy the paid plan.
+
 ## Packages
 
 | | Free | Paid (unlimited) |
@@ -146,7 +177,7 @@ Staff API, read-only, with system scope across all accounts:
 | `GET /api/v1/staff/findings` | The list. Filters: `status` (open, reopened, resolved, unresolved), `severity`, `area`, `search`, `site`, `date_from`, `date_to`, `limit`, `offset` |
 | `GET /api/v1/staff/findings/{id}` | Evidence (hint, detail, fix, pages), history, website and client. Every view is written to the audit log |
 
-The caller needs a Core service token from `staff-crm` or `analyzer-dashboard` with scope `analyzer:read:findings`. A token limited to one organisation is refused.
+The caller needs a Core service key from `staff-crm` or `analyzer-dashboard` with scope `analyzer:read:findings`. A token limited to one organisation is refused.
 
 ## Database accounts and row-level security
 
@@ -195,7 +226,7 @@ The tests use an in-memory PostgreSQL (PGlite) with the real migrations, and mak
 - idempotent jobs
 - free versus paid report content
 - Website Watch alerts
-- service-token checks
+- Core service keys (cached, refused, Core down gives 503), signed-in people and paid plans from Core subscriptions and entitlements, Communications alerts, Monitoring reports, and CRM tasks (made once, even when asked twice at the same time)
 - **tenant isolation** (one organisation can't read another's sites, scans or alerts), at both the API and the **row-level security** layer, run as an ordinary database role
 - the public guest scanner (rate limit, IP never stored)
 - the guarded browser proxy, real Chromium and real Lighthouse (no route to loopback, private or metadata addresses or other ports; budget; credentials), and grading from browser results
@@ -203,9 +234,9 @@ The tests use an in-memory PostgreSQL (PGlite) with the real migrations, and mak
 
 ## Not done yet (honest list)
 
-- **Staff sign-in for the Findings screen.** The staff API is protected by a Core service token. The dashboard keeps that token on its server, and its staff view is off unless `ANALYZER_STAFF_VIEW=on`. Signing in individual staff through Core, and per-role permissions (blueprint 14 ANALYZER-S19), aren't built yet. Until they are, switch the view on only where staff alone can reach the dashboard.
-- **CRM tasks from findings.** The blueprint (§6.6) lets a finding become a CRM task through the CRM's approved interface. That interface isn't defined yet, so findings link to no tasks.
-
-- **Signed-in users of the public scanner.** Guests work, counted per hashed IP. Linking checks to a Core Identity login, and buying the paid plan directly, need Core and Payments and aren't built yet.
+- **Staff sign-in for the Findings screen.** The staff API is protected by a Core service key. The dashboard keeps that key on its server, and its staff view is off unless `ANALYZER_STAFF_VIEW=on`. Signing in individual staff through Core, and per-role permissions (blueprint 14 ANALYZER-S19), aren't built yet. Until they are, switch the view on only where staff alone can reach the dashboard.
+- **Buying the paid plan.** People sign in through Core, and a Core subscription or entitlement unlocks the paid plan. But Payments is at Phase 1 (no card provider), and nothing yet turns a payment into a Core subscription. That is Storefront, Commerce and Payments work.
+- **Alert emails actually arriving.** The Analyzer hands alerts to Communications correctly, but Communications Phase 1 has no email provider, so it marks them failed (the worker logs this). Portal organisations still get alerts through the Client Portal.
+- **Core JWTs.** Core issues opaque keys and sessions, not signed tokens, so there's nothing to check offline. `CORE_JWKS_URL` stays empty until Core publishes one.
 - **Lighthouse for desktop.** Our own Lighthouse fills in only the phone result. Desktop scores come from Google only.
 - **Live crawl not exercised here.** The build sandbox has no internet, so real websites weren't fetched. The pipeline was checked end to end against a real PostgreSQL 16 (API, then pg-boss, then worker, then result).

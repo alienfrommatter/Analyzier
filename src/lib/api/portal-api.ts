@@ -14,14 +14,20 @@
  *   PUT  /orgs/{org}/sites/{id}/watch    Website Watch on/off
  *   GET  /orgs/{org}/sites/{id}/alerts   watch alerts
  *   PUT  /orgs/{org}/plan                portal tells us the org's package
+ *   POST /orgs/{org}/sites/{id}/findings/{check}/crm-task
+ *                                        add the finding to the CRM task list, as the person
+ *                                        signed in to the portal (X-Core-User-Session); org = Core org id
  *
- * Security: every route needs a Core service token with the right scope;
+ * Security: every route needs a Core service key (or token) with the right scope;
  * an org-bound token only reaches its own org; every site/scan lookup is
  * scoped to the account (tenant isolation, tested). Inputs pass zod.
  * Auth failures never say why (logged server-side only).
  */
 import { z } from "zod";
-import { AuthError, type ServiceCaller, type ServiceTokenVerifier } from "../auth/service-token";
+import type { CallerVerifier } from "../auth/callers";
+import { AuthError, type ServiceCaller } from "../auth/service-token";
+import type { Finding, Site } from "../db/schema";
+import type { CrmTaskClient } from "../service/crm-tasks";
 import type { PlanService } from "../service/plans";
 import type { GraderStore as Store } from "../service/store";
 import { present, watchSummary, widget } from "../service/presenter";
@@ -35,6 +41,10 @@ const SCAN = "analyzer:write:scan";
 const PLAN = "analyzer:write:plan";
 /** Services allowed to use this API. AWEN deploys R1 client websites. */
 export const CALLERS = ["client-portal", "awen", "clarus"];
+const CORE_ORG = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SESSION = /^[A-Za-z0-9._~+/=-]{20,512}$/;
+/** A claim older than this (a request that died half way) may be taken over. */
+const CRM_CLAIM_STALE_MS = 10 * 60_000;
 const ORG = /^[A-Za-z0-9_-]{1,64}$/;
 
 export interface ApiResponse {
@@ -50,11 +60,13 @@ export interface Scoped {
 }
 
 export interface PortalApiDeps {
-  tokens: ServiceTokenVerifier;
+  tokens: CallerVerifier;
   /** System-scope store: token org checks and finding the account only. */
   store: GraderStore;
   /** Services bound to an account-scoped store (row-level security applies). */
   scoped: (store: Store) => Scoped;
+  /** CRM task list (Crm-Api); null = not connected. */
+  crm?: CrmTaskClient | null;
   /** How long POST /scans may wait for the result (v2 compatibility). */
   waitForScan?: (scanId: number, ms: number) => Promise<Scan | null>;
 }
@@ -82,7 +94,7 @@ export class PortalApi {
   constructor(private readonly d: PortalApiDeps) {}
 
   /** `path` is the part after /api/v1 (or /api/v2); `legacy` = called through /api/v2. */
-  async handle(method: string, path: string, authorization: string | null, body: unknown, legacy = false): Promise<ApiResponse> {
+  async handle(method: string, path: string, authorization: string | null, body: unknown, legacy = false, coreSession: string | null = null): Promise<ApiResponse> {
     path = "/" + path.replace(/^\/+|\/+$/g, "");
 
     if (method === "POST" && path === "/events/site-published") {
@@ -103,6 +115,11 @@ export class PortalApi {
     // inside a transaction that row-level security limits to this account.
     const account = await this.d.store.account(`org:${org}`, { kind: "business", source: caller.service });
     const scoped = (fn: (c: Scoped) => Promise<ApiResponse>) => this.d.store.forAccount(account.id, (store) => fn(this.d.scoped(store)));
+
+    let t: RegExpExecArray | null;
+    if (method === "POST" && (t = /^\/sites\/(\d{1,15})\/findings\/([a-z0-9._-]{1,64})\/crm-task$/.exec(rest))) {
+      return this.crmTask(account, caller, org, Number(t[1]), t[2], coreSession);
+    }
 
     if (method === "POST" && rest === "/scans") {
       const res = await scoped((c) => this.startScan(c, account, caller, body));
@@ -131,6 +148,42 @@ export class PortalApi {
       if (method === "GET" && (s = /^\/sites\/(\d{1,15})\/alerts$/.exec(rest))) return this.alerts(c, account, Number(s[1]));
       if (method === "PUT" && rest === "/plan") return this.setPlan(c, account, caller, body);
       return notFound();
+    });
+  }
+
+  /**
+   * Finding -> CRM task (blueprint 14 §6.6). Three steps so a repeat can never
+   * make a second task: claim the finding (committed), ask CRM as the person,
+   * then link the task (or release the claim when CRM said no).
+   */
+  private async crmTask(account: Account, caller: ServiceCaller, org: string, siteId: number, checkId: string, session: string | null): Promise<ApiResponse> {
+    const crm = this.d.crm;
+    if (!crm?.enabled) return err(503, "Not available", "The task list (CRM) is not connected on this server.");
+    if (!CORE_ORG.test(org)) return invalid("This organisation is not linked to a Core organisation, so it has no task list.");
+    if (!session || !SESSION.test(session)) return err(401, "Unauthorized", "Send the signed-in person's Core session (X-Core-User-Session).");
+
+    const step1 = await this.d.store.forAccount(account.id, async (store): Promise<{ done: ApiResponse } | { site: Site; finding: Finding }> => {
+      const site = await store.siteForAccount(account.id, siteId);
+      if (!site) return { done: notFound("We could not find that website.")};
+      const finding = (await store.findingsForSite(site.id)).find((f) => f.checkId === checkId && f.status !== "resolved");
+      if (!finding) return { done: notFound("That problem is not open on this website.")};
+      if (finding.crmTaskId) return { done: { status: 200, body: { crm_task_id: finding.crmTaskId, created: false } }};
+      if (!(await store.claimCrmTask(finding.id, new Date(Date.now() - CRM_CLAIM_STALE_MS)))) {
+        return { done: err(409, "In progress", "This problem is already being added to the task list.")};
+      }
+      return { site, finding};
+    });
+    if ("done" in step1) return step1.done;
+
+    const r = await crm.create(org, session, step1.finding, step1.site);
+    return this.d.store.forAccount(account.id, async (store) => {
+      if (!r.ok) {
+        if (r.release) await store.linkCrmTask(step1.finding.id, null);
+        return err(r.status, r.status === 401 ? "Unauthorized" : "Not added", r.message);
+      }
+      await store.linkCrmTask(step1.finding.id, r.taskId);
+      await store.audit({ accountId: account.id, actor: `service:${caller.service}`, action: "finding.crm_task", target: `finding:${step1.finding.id}`, before: null, after: { crm_task_id: r.taskId } });
+      return { status: 201, body: { crm_task_id: r.taskId, created: true } };
     });
   }
 
