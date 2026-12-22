@@ -21,6 +21,7 @@ The service has **no screens of its own**. People use it through:
 - **analyzer-dashboard**: the public "check my website" page (`/api/v1/public/...`)
 - **the Client Portal**: the widget and Website health page (`/api/v1/orgs/...`)
 - **AWEN**: when a client website (R1) goes live, the Analyzer runs one free first check
+- **HiveNest staff**: the Findings screen in analyzer-dashboard (`/api/v1/staff/...`), later Staff CRM
 
 ## Packages
 
@@ -88,6 +89,29 @@ Every report stores its `rules_version`, so old results are never re-read under 
 
 Queued checks already count toward the free limit, so sending many requests at once can't get past it.
 
+## Findings history (staff view)
+
+After each finished check, the worker updates the site's findings in the same transaction as the report (`src/lib/service/findings.ts`). There is one finding per site and check:
+
+| Status | When |
+|---|---|
+| `open` | A check failed for the first time |
+| `resolved` | A later check ran the same test and it **passed**, on at least as many pages as the check that last saw the problem |
+| `reopened` | The problem showed up again after being resolved |
+
+Each change is kept in `grader_finding_events` with the scan that showed it: opened, worse, better, resolved or reopened. Scan reports are never rewritten.
+
+An inconclusive result never counts as a fix (blueprint 14 §6.8): the site was down, the check wasn't measured, or a smaller check (for example 5 free pages after 25 paid pages) passed. Replaying an older or the same scan changes nothing, so worker retries are safe.
+
+Staff API, read-only, with system scope across all accounts:
+
+| Route | What it returns |
+|---|---|
+| `GET /api/v1/staff/findings` | The list. Filters: `status` (open, reopened, resolved, unresolved), `severity`, `area`, `search`, `site`, `date_from`, `date_to`, `limit`, `offset` |
+| `GET /api/v1/staff/findings/{id}` | Evidence (hint, detail, fix, pages), history, website and client. Every view is written to the audit log |
+
+The caller needs a Core service token from `staff-crm` or `analyzer-dashboard` with scope `analyzer:read:findings`. A token limited to one organisation is refused.
+
 ## Database accounts and row-level security
 
 Tenant tables use **forced row-level security** (`drizzle/0001_row_level_security.sql`):
@@ -138,8 +162,12 @@ The tests use an in-memory PostgreSQL (PGlite) with the real migrations, and mak
 - service-token checks
 - **tenant isolation** (one organisation can't read another's sites, scans or alerts), at both the API and the **row-level security** layer, run as an ordinary database role
 - the public guest scanner (rate limit, IP never stored)
+- the findings history (open, worse/better, resolved only on a conclusive pass, reopened, safe replays) and the staff API (who may call, filters, literal search, audit)
 
 ## Not done yet (honest list)
+
+- **Staff sign-in for the Findings screen.** The staff API is protected by a Core service token. The dashboard keeps that token on its server, and its staff view is off unless `ANALYZER_STAFF_VIEW=on`. Signing in individual staff through Core, and per-role permissions (blueprint 14 ANALYZER-S19), aren't built yet. Until they are, switch the view on only where staff alone can reach the dashboard.
+- **CRM tasks from findings.** The blueprint (§6.6) lets a finding become a CRM task through the CRM's approved interface. That interface isn't defined yet, so findings link to no tasks.
 
 - **Signed-in users of the public scanner.** Guests work, counted per hashed IP. Linking checks to a Core Identity login, and buying the paid plan directly, need Core and Payments and aren't built yet.
 - **Playwright/Lighthouse in the worker.** The Standard names them. This build uses a guarded HTML fetcher plus Google's PageSpeed API. Running a real browser needs its own SSRF design, because the browser does its own DNS lookups.

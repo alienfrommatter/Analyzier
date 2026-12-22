@@ -105,11 +105,73 @@ export const watchEvents = pgTable(
   (t) => [index("idx_gevents_site").on(t.siteId, t.createdAt)],
 );
 
+/**
+ * Findings (blueprint 14 §9): one row per problem a check found on a site,
+ * kept across scans so staff can see what is open, fixed, or came back.
+ * The scan reports stay untouched (a rescan never rewrites old evidence);
+ * this table only links them up. Key: (site, check id).
+ *
+ * status: open | resolved | reopened
+ *   resolved only when a later full scan ran the same check and it passed
+ *   (blueprint 14 §6.8: an inconclusive check is never treated as fixed).
+ */
+export const findings = pgTable(
+  "grader_findings",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    accountId: bigint("account_id", { mode: "number" }).notNull().references(() => accounts.id, { onDelete: "cascade" }),
+    siteId: bigint("site_id", { mode: "number" }).notNull().references(() => sites.id, { onDelete: "cascade" }),
+    checkId: varchar("check_id", { length: 64 }).notNull(),
+    area: varchar("area", { length: 32 }).notNull(),
+    label: varchar("label", { length: 191 }).notNull(),
+    /** Current severity: critical | high | medium | low. */
+    severity: varchar("severity", { length: 16 }).notNull(),
+    status: varchar("status", { length: 16 }).notNull().default("open"),
+    firstScanId: bigint("first_scan_id", { mode: "number" }).notNull(),
+    lastSeenScanId: bigint("last_seen_scan_id", { mode: "number" }).notNull(),
+    resolvedScanId: bigint("resolved_scan_id", { mode: "number" }),
+    /** Rules version of the scan that last saw it (provenance). */
+    rulesVersion: varchar("rules_version", { length: 16 }).notNull(),
+    /** Pages checked by the scan that last saw it: a smaller later scan cannot resolve it. */
+    scopePages: integer("scope_pages").notNull().default(1),
+    timesSeen: integer("times_seen").notNull().default(1),
+    timesReopened: integer("times_reopened").notNull().default(0),
+    firstSeenAt: ts("first_seen_at").notNull(),
+    lastSeenAt: ts("last_seen_at").notNull(),
+    resolvedAt: ts("resolved_at"),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("uq_gfindings_site_check").on(t.siteId, t.checkId),
+    index("idx_gfindings_status").on(t.status, t.severity, t.lastSeenAt),
+    index("idx_gfindings_account").on(t.accountId, t.lastSeenAt),
+  ],
+);
+
+/** Each change in a finding's life, with the scan that showed it (verification history). */
+export const findingEvents = pgTable(
+  "grader_finding_events",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    findingId: bigint("finding_id", { mode: "number" }).notNull().references(() => findings.id, { onDelete: "cascade" }),
+    accountId: bigint("account_id", { mode: "number" }).notNull().references(() => accounts.id, { onDelete: "cascade" }),
+    scanId: bigint("scan_id", { mode: "number" }).notNull(),
+    /** opened | worse | better | resolved | reopened */
+    kind: varchar("kind", { length: 16 }).notNull(),
+    severity: varchar("severity", { length: 16 }).notNull(),
+    rulesVersion: varchar("rules_version", { length: 16 }).notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("idx_gfevents_finding").on(t.findingId, t.createdAt)],
+);
+
 export type Account = typeof accounts.$inferSelect;
 export type Site = typeof sites.$inferSelect;
 export type Scan = typeof scans.$inferSelect;
 export type Watch = typeof watches.$inferSelect;
 export type WatchEvent = typeof watchEvents.$inferSelect;
+export type Finding = typeof findings.$inferSelect;
+export type FindingEvent = typeof findingEvents.$inferSelect;
 
 
 /** Who did what, when, with before/after (Stack Standard §4.10). */

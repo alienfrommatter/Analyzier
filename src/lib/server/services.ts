@@ -9,6 +9,7 @@ import { getDbs } from "../db/client";
 import { PgBossQueue } from "../jobs/queue";
 import { PortalApi } from "../api/portal-api";
 import { PublicApi } from "../api/public-api";
+import { StaffApi } from "../api/staff-api";
 import { ServiceTokenVerifier } from "../auth/service-token";
 import { portalNotifier } from "../service/notifier";
 import { PlanService } from "../service/plans";
@@ -33,6 +34,7 @@ function build() {
     return { store: st, plans, scans: new ScanService(st, plans, crawlers, queue), watch: new WatchService(st, plans, { notifier }) };
   };
   const { plans, scans, watch } = scoped(store);
+  const tokens = ServiceTokenVerifier.fromCore(c.CORE_AUTH_URL, c.CORE_ISSUER);
   const waitForScan = async (scanId: number, ms: number): Promise<Scan | null> => {
     const until = Date.now() + ms;
     while (Date.now() < until) {
@@ -44,7 +46,8 @@ function build() {
   };
   return {
     config: c, db, store, plans, queue, scans, watch,
-    portalApi: new PortalApi({ tokens: ServiceTokenVerifier.fromCore(c.CORE_AUTH_URL, c.CORE_ISSUER), store, scoped, waitForScan }),
+    portalApi: new PortalApi({ tokens, store, scoped, waitForScan }),
+    staffApi: new StaffApi({ tokens, store }),
     publicApi: new PublicApi({ store, scoped, guestSecret: c.GUEST_HASH_SECRET }),
   };
 }

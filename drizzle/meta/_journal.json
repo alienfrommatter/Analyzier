@@ -15,6 +15,20 @@
       "when": 1797745506404,
       "tag": "0001_row_level_security",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797920373436,
+      "tag": "0002_findings",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797920374775,
+      "tag": "0003_findings_row_level_security",
+      "breakpoints": true
     }
   ]
 }

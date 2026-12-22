@@ -1,6 +1,6 @@
 /**
  * All database reads/writes for website grading: accounts (and their plan),
- * sites, scans, Website Watch and watch alerts.
+ * sites, scans, findings, Website Watch and watch alerts.
  *
  * Called by: plans.ts, scan-service.ts, watch-service.ts, api/portal-api.ts,
  * api/standalone.ts.
@@ -8,12 +8,35 @@
  * can trigger is scoped by account id: callers pass the account they have
  * authenticated, never an id taken from the request alone.
  */
-import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lte, or, sql, type SQL } from "drizzle-orm";
 import type { Db } from "../db/client";
-import { accounts, auditLog, rateLimits, scans, sites, watchEvents, watches, type Account, type Scan, type Site, type Watch, type WatchEvent } from "../db/schema";
+import { accounts, auditLog, findingEvents, findings, rateLimits, scans, sites, watchEvents, watches, type Account, type Finding, type FindingEvent, type Scan, type Site, type Watch, type WatchEvent } from "../db/schema";
 import type { Report } from "../grader/types";
 
-export type { Account, Scan, Site, Watch, WatchEvent };
+export type { Account, Finding, FindingEvent, Scan, Site, Watch, WatchEvent };
+
+export type NewFinding = Pick<Finding, "accountId" | "siteId" | "checkId" | "area" | "label" | "severity" | "firstScanId" | "lastSeenScanId" | "rulesVersion" | "scopePages" | "firstSeenAt" | "lastSeenAt">;
+export type FindingUpdate = Partial<Pick<Finding, "area" | "label" | "severity" | "status" | "lastSeenScanId" | "resolvedScanId" | "rulesVersion" | "scopePages" | "timesSeen" | "timesReopened" | "lastSeenAt" | "resolvedAt">>;
+
+/** Staff list filters (all optional). Dates are inclusive days, matched on last activity. */
+export interface FindingFilter {
+  status?: string;
+  severity?: string;
+  area?: string;
+  search?: string;
+  siteId?: number;
+  from?: Date;
+  to?: Date;
+  limit?: number;
+  offset?: number;
+}
+
+export interface FindingRow extends Finding {
+  host: string;
+  siteUrl: string;
+  accountRef: string;
+  accountName: string | null;
+}
 export type ScanTrigger = "manual" | "api" | "auto_first";
 export type ScanStatus = "queued" | "running" | "done" | "partial" | "failed" | "blocked" | "timed_out";
 /** Scans that hold (or used) a place in the free allowance. Queued/running count too,
@@ -279,6 +302,92 @@ export class GraderStore {
       .where(eq(watchEvents.siteId, siteId))
       .orderBy(desc(watchEvents.id))
       .limit(Math.max(1, Math.min(200, limit)));
+  }
+
+  // ---------------------------------------------------------- findings
+
+  async findingsForSite(siteId: number): Promise<Finding[]> {
+    return this.db.select().from(findings).where(eq(findings.siteId, siteId));
+  }
+
+  async insertFinding(f: NewFinding): Promise<Finding> {
+    const [row] = await this.db.insert(findings).values(f).returning();
+    return row;
+  }
+
+  async updateFinding(id: number, f: FindingUpdate): Promise<void> {
+    await this.db.update(findings).set({ ...f, updatedAt: new Date() }).where(eq(findings.id, id));
+  }
+
+  async addFindingEvent(e: { findingId: number; accountId: number; scanId: number; kind: string; severity: string; rulesVersion: string }): Promise<void> {
+    await this.db.insert(findingEvents).values(e);
+  }
+
+  async findingEventsFor(findingId: number, limit = 100): Promise<FindingEvent[]> {
+    return this.db.select().from(findingEvents).where(eq(findingEvents.findingId, findingId)).orderBy(desc(findingEvents.id)).limit(Math.max(1, Math.min(500, limit)));
+  }
+
+  private findingWhere(f: FindingFilter): SQL | undefined {
+    const parts: (SQL | undefined)[] = [];
+    if (f.status === "unresolved") parts.push(inArray(findings.status, ["open", "reopened"]));
+    else if (f.status) parts.push(eq(findings.status, f.status));
+    if (f.severity) parts.push(eq(findings.severity, f.severity));
+    if (f.area) parts.push(eq(findings.area, f.area));
+    if (f.siteId) parts.push(eq(findings.siteId, f.siteId));
+    if (f.from) parts.push(gte(findings.lastSeenAt, f.from));
+    if (f.to) parts.push(lte(findings.lastSeenAt, f.to));
+    if (f.search) {
+      // Literal match: escape LIKE wildcards in what staff typed.
+      const q = `%${f.search.replace(/[\\%_]/g, (c) => "\\" + c)}%`;
+      parts.push(or(ilike(sites.host, q), ilike(findings.label, q), ilike(findings.checkId, q), ilike(accounts.displayName, q)));
+    }
+    return parts.length ? and(...parts) : undefined;
+  }
+
+  /** Staff view across all accounts (system scope only: RLS hides the rest otherwise). */
+  async listFindings(f: FindingFilter): Promise<{ rows: FindingRow[]; total: number }> {
+    const where = this.findingWhere(f);
+    const base = () =>
+      this.db
+        .select({ finding: findings, host: sites.host, siteUrl: sites.url, accountRef: accounts.externalRef, accountName: accounts.displayName })
+        .from(findings)
+        .innerJoin(sites, eq(sites.id, findings.siteId))
+        .innerJoin(accounts, eq(accounts.id, findings.accountId))
+        .where(where);
+    const severityOrder = sql`case ${findings.severity} when 'critical' then 0 when 'high' then 1 when 'medium' then 2 else 3 end`;
+    const rows = await base()
+      .orderBy(severityOrder, desc(findings.lastSeenAt), desc(findings.id))
+      .limit(Math.max(1, Math.min(200, f.limit ?? 50)))
+      .offset(Math.max(0, f.offset ?? 0));
+    const [{ n }] = await this.db
+      .select({ n: count() })
+      .from(findings)
+      .innerJoin(sites, eq(sites.id, findings.siteId))
+      .innerJoin(accounts, eq(accounts.id, findings.accountId))
+      .where(where);
+    return { rows: rows.map((r) => ({ ...r.finding, host: r.host, siteUrl: r.siteUrl, accountRef: r.accountRef, accountName: r.accountName })), total: Number(n) };
+  }
+
+  /** Totals by status and by severity of unresolved findings (for the staff filters). */
+  async findingTotals(): Promise<{ status: Record<string, number>; severity: Record<string, number> }> {
+    const byStatus = await this.db.select({ k: findings.status, n: count() }).from(findings).groupBy(findings.status);
+    const bySeverity = await this.db
+      .select({ k: findings.severity, n: count() })
+      .from(findings)
+      .where(inArray(findings.status, ["open", "reopened"]))
+      .groupBy(findings.severity);
+    const toMap = (rows: { k: string; n: number }[]) => Object.fromEntries(rows.map((r) => [r.k, Number(r.n)]));
+    return { status: toMap(byStatus), severity: toMap(bySeverity) };
+  }
+
+  async findingById(id: number): Promise<FindingRow | null> {
+    const [r] = await this.db
+      .select({ finding: findings, host: sites.host, siteUrl: sites.url, accountRef: accounts.externalRef, accountName: accounts.displayName })
+      .from(findings)
+      .innerJoin(sites, eq(sites.id, findings.siteId))
+      .innerJoin(accounts, eq(accounts.id, findings.accountId))
+      .where(eq(findings.id, id));
+    return r ? { ...r.finding, host: r.host, siteUrl: r.siteUrl, accountRef: r.accountRef, accountName: r.accountName } : null;
   }
 
   // ------------------------------------------------------- audit + limits

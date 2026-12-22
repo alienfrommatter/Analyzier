@@ -2,7 +2,8 @@
  * One website check, in two halves (blueprint 14 §7, Stack Standard §1):
  *   request()  web request: allowance, address check, de-duplication,
  *              saves a "queued" scan and puts a job on the queue (fast).
- *   run()      worker job: crawl (+ Google) -> grade -> save (20-60 s).
+ *   run()      worker job: crawl (+ Google) -> grade -> save report and
+ *              update the site's findings history (20-60 s).
  *
  * Triggers and whether they use up the free allowance:
  *   manual      a person pressed "check my website"         counts
@@ -20,6 +21,7 @@ import { PageSpeedClient } from "../grader/pagespeed";
 import type { Report, SiteData } from "../grader/types";
 import type { JobQueue } from "../jobs/queue";
 import { normaliseUrl, SsrfBlockedError } from "../net/ssrf";
+import { FindingsService } from "./findings";
 import type { Plan, PlanService } from "./plans";
 import type { Account, GraderStore, Scan, ScanStatus, ScanTrigger, Site } from "./store";
 
@@ -134,9 +136,13 @@ export class ScanService {
     if (siteData.error) report.error = siteData.error;
     // Partial: the site opened but Google's test did not come back (blueprint 14 §7.3).
     const status: ScanStatus = siteData.reachable && !report.google.measured ? "partial" : "done";
-    await this.store.updateScan(scanId, {
-      status, report, points: report.points, grade: report.grade, rulesVersion: report.rules_version,
-      countsTowardLimit: scan.countsTowardLimit && siteData.reachable, finishedAt: new Date(),
+    // Report and findings history are saved together (one transaction, this account only).
+    await this.store.forAccount(scan.accountId, async (store) => {
+      await store.updateScan(scanId, {
+        status, report, points: report.points, grade: report.grade, rulesVersion: report.rules_version,
+        countsTowardLimit: scan.countsTowardLimit && siteData.reachable, finishedAt: new Date(),
+      });
+      await new FindingsService(store).record({ ...scan, status }, report);
     });
     return this.store.scanById(scanId);
   }
