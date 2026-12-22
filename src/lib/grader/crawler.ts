@@ -11,6 +11,7 @@
  */
 import { absolute, hostOf, parsePage } from "./page-parser";
 import type { BrowserRunner } from "./browser";
+import type { LighthouseRunner } from "./lighthouse";
 import { PageSpeedClient } from "./pagespeed";
 import type { FetchResult, PageFacts, SiteData } from "./types";
 import { assertSafeUrl, normaliseUrl, SsrfBlockedError } from "../net/ssrf";
@@ -30,7 +31,12 @@ export interface CrawlerOptions {
   tls?: (host: string) => Promise<TlsInfo>;
   /** Real-browser test (grader/browser.ts), run alongside Google's test. */
   browser?: BrowserRunner | null;
+  /** Our own Lighthouse, used only when Google's mobile result is missing. */
+  lighthouse?: LighthouseRunner | null;
 }
+
+/** Lighthouse (up to ~75 s) only starts if the crawl so far took less than this. */
+const LIGHTHOUSE_START_BY_MS = 140_000;
 
 const SKIP_EXT = /\.(pdf|jpe?g|png|gif|webp|avif|svg|ico|zip|rar|mp4|mp3|mov|avi|docx?|xlsx?|pptx?|css|js|xml|txt|json)$/i;
 const SKIP_PATH = /\/(wp-admin|wp-login|cart|checkout|account|login|logout|feed)\b/i;
@@ -54,11 +60,13 @@ export class SiteCrawler {
   private readonly extraLinkChecks: number;
   private readonly pagespeed: PageSpeedClient | null;
   private readonly browser: BrowserRunner | null;
+  private readonly lighthouse: LighthouseRunner | null;
 
   constructor(opts: CrawlerOptions = {}) {
     this.maxPages = opts.maxPages ?? 5;
     this.pagespeed = opts.pagespeed ?? null;
     this.browser = opts.browser ?? null;
+    this.lighthouse = opts.lighthouse ?? null;
     this.fetcher = opts.fetcher ?? ((u) => safeFetch(u));
     this.guard = opts.guard ?? (opts.fetcher ? normaliseUrl : assertSafeUrl);
     this.tls = opts.tls ?? (opts.fetcher ? async () => ({ httpVersion: null, daysLeft: null }) : tlsProbe);
@@ -71,6 +79,7 @@ export class SiteCrawler {
 
   /** Throws SsrfBlockedError when the address is not a public website. */
   async crawl(input: string): Promise<SiteData> {
+    const started = Date.now();
     let safe: URL;
     let unknownName = false;
     try {
@@ -167,6 +176,13 @@ export class SiteCrawler {
     site.httpVersion = tls.httpVersion;
     site.pagespeed = pagespeed;
     site.browser = browser;
+    // Google's test missing: run Lighthouse ourselves, if the scan still has time (whole scan: 240 s).
+    if (this.lighthouse && !pagespeed?.mobile) {
+      site.lighthouse =
+        Date.now() - started < LIGHTHOUSE_START_BY_MS
+          ? await this.lighthouse.run(finalUrl).catch((e: Error) => ({ engine: "lighthouse", result: null, blocked: [], error: e.message.slice(0, 200) }))
+          : { engine: "lighthouse", result: null, blocked: [], error: "Skipped: not enough time left in this check." };
+    }
     return site;
   }
 

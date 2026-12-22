@@ -113,7 +113,14 @@ Two checks come from it: `ease.no_errors` and `trust.files_load`. With the brows
 
 `tests/browser.test.ts` runs real Chromium against a local site. Loopback, `localhost`, `::1`, private, metadata and non-web-port requests are all refused, and a separate server that counts hits stays at zero.
 
-Settings: `ANALYZER_BROWSER=on|off` (default on) and `ANALYZER_BROWSER_PATH`.
+**Lighthouse on our own worker** (`src/lib/grader/lighthouse.ts`) runs only when Google's online PageSpeed test returns no phone result: no key, quota used up, or no answer. It uses the same Chromium, flags and guarded proxy. Puppeteer drives the tab, because it can answer the proxy's login for the tab Lighthouse opens.
+- It has the same mobile settings and categories as PageSpeed. Its result is read the same way, so the Google-based checks can be measured.
+- Each detail line says the numbers came from Lighthouse on our own server.
+- It isn't Google's data, so the "no Google data, max A" cap still applies.
+- It starts only if the scan has used less than 140 s, and stops after 75 s.
+- Reports record `lighthouse_test` (ran, engine, error).
+
+Settings: `ANALYZER_BROWSER=on|off` (default on), `ANALYZER_LIGHTHOUSE=on|off` (default on; needs the browser) and `ANALYZER_BROWSER_PATH`.
 - The worker needs Chromium: `npx playwright-core install chromium`, or point `ANALYZER_BROWSER_PATH` at an existing install.
 - If the browser is missing or fails, the scan still finishes, and the browser checks show as not measured.
 - Each running scan holds one Chromium (roughly 300–500 MB). Size the worker for its scan concurrency (3 by default).
@@ -191,7 +198,7 @@ The tests use an in-memory PostgreSQL (PGlite) with the real migrations, and mak
 - service-token checks
 - **tenant isolation** (one organisation can't read another's sites, scans or alerts), at both the API and the **row-level security** layer, run as an ordinary database role
 - the public guest scanner (rate limit, IP never stored)
-- the guarded browser proxy and real Chromium (no route to loopback, private or metadata addresses or other ports; budget; credentials), and grading from browser results
+- the guarded browser proxy, real Chromium and real Lighthouse (no route to loopback, private or metadata addresses or other ports; budget; credentials), and grading from browser results
 - the findings history (open, worse/better, resolved only on a conclusive pass, reopened, safe replays) and the staff API (who may call, filters, literal search, audit)
 
 ## Not done yet (honest list)
@@ -200,5 +207,5 @@ The tests use an in-memory PostgreSQL (PGlite) with the real migrations, and mak
 - **CRM tasks from findings.** The blueprint (§6.6) lets a finding become a CRM task through the CRM's approved interface. That interface isn't defined yet, so findings link to no tasks.
 
 - **Signed-in users of the public scanner.** Guests work, counted per hashed IP. Linking checks to a Core Identity login, and buying the paid plan directly, need Core and Payments and aren't built yet.
-- **Lighthouse in the worker.** Playwright now runs in the worker (above). Google's PageSpeed API supplies the Lighthouse scores. Running Lighthouse locally as well would go through the same guarded proxy, but isn't built yet.
+- **Lighthouse for desktop.** Our own Lighthouse fills in only the phone result. Desktop scores come from Google only.
 - **Live crawl not exercised here.** The build sandbox has no internet, so real websites weren't fetched. The pipeline was checked end to end against a real PostgreSQL 16 (API, then pg-boss, then worker, then result).

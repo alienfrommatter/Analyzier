@@ -157,6 +157,16 @@ export interface BrowserRun {
   error: string | null;
 }
 
+/** Lighthouse run on our worker when Google's PageSpeed test is unavailable (grader/lighthouse.ts). */
+export interface LighthouseRun {
+  engine: string;
+  /** Mobile result, in the same shape as Google's. */
+  result: PsiResult | null;
+  /** Hosts or ports the proxy refused. */
+  blocked: string[];
+  error: string | null;
+}
+
 /** Everything the crawler learned about a site. */
 export interface SiteData {
   url: string;
@@ -179,6 +189,8 @@ export interface SiteData {
   pagespeed: PageSpeedRun | null;
   /** Real-browser test; null when not run. */
   browser?: BrowserRun | null;
+  /** Our own Lighthouse run; only when Google's mobile result is missing. */
+  lighthouse?: LighthouseRun | null;
   error: string | null;
 }
 
@@ -229,6 +241,8 @@ export interface Report {
   pages_checked: { url: string; status: number; load_ms: number | null }[];
   /** Whether the real-browser test ran (older reports do not have it). */
   browser_test?: { ran: boolean; engine: string | null; pages: number; blocked: number; error: string | null };
+  /** Whether our own Lighthouse filled in for Google's test (older reports do not have it). */
+  lighthouse_test?: { ran: boolean; engine: string | null; error: string | null };
   google: {
     measured: boolean;
     mobile: GoogleSummary | null;

@@ -105,8 +105,17 @@ export class Checks {
     const n = this.pages.length;
     return n ? (1 - Math.min(bad, n) / n) ** 2 : null;
   }
+  /** Google's result; on phones, our own Lighthouse run when Google's is missing (same shape). */
   private psi(strategy: "mobile" | "desktop"): Partial<PsiResult> {
-    return this.site.pagespeed?.[strategy] ?? {};
+    return this.site.pagespeed?.[strategy] ?? (strategy === "mobile" ? this.site.lighthouse?.result : null) ?? {};
+  }
+  /** True when the Google-style numbers come from our own Lighthouse run. */
+  private localLh(): boolean {
+    return !this.site.pagespeed?.mobile && !!this.site.lighthouse?.result;
+  }
+  /** Who measured the Google-style numbers, for detail text. */
+  private src(): string {
+    return this.localLh() ? "Google's Lighthouse test (run on our own server, because Google's online test did not run)" : "Google";
   }
   private auditScore(id: string): number | null {
     return this.psi("mobile").audits?.[id]?.score ?? null;
@@ -115,7 +124,7 @@ export class Checks {
     const fails = Object.values(this.psi("mobile").audits ?? {}).filter(
       (a) => a.category === category && a.score !== null && a.score < 0.9,
     );
-    return fails.length ? `Google lists: ${fails.slice(0, 8).map((a) => a.title).join("; ")}.` : "";
+    return fails.length ? `${this.localLh() ? "Lighthouse" : "Google"} lists: ${fails.slice(0, 8).map((a) => a.title).join("; ")}.` : "";
   }
   private anyPage(fn: (p: PageFacts) => boolean): boolean {
     return this.pages.some(fn);
@@ -142,24 +151,25 @@ export class Checks {
     const perf = m.scores?.performance ?? null;
     const opps = (m.opportunities ?? []).slice(0, 6);
     const oppText = opps.length
-      ? `Biggest time savers Google found: ${opps.map((o) => `${o.title} (saves about ${round1(o.savingsMs / 1000)}s)`).join("; ")}.`
+      ? `Biggest time savers ${this.localLh() ? "Lighthouse" : "Google"} found: ${opps.map((o) => `${o.title} (saves about ${round1(o.savingsMs / 1000)}s)`).join("; ")}.`
       : "";
     const dPerf = d.scores?.performance ?? null;
     this.add("speed", "speed.google_mobile", "Google speed score on mobile phones", 4,
       perf === null ? null : perf >= 90 ? 1 : (perf / 90) ** 2, "critical",
       "Your website is slow on mobile phones, where most of your visitors are. Speeding it up keeps people from leaving.",
-      perf === null ? "" : `Google gives your site ${perf}/100 on mobile${dPerf !== null ? ` and ${dPerf}/100 on computers` : ""}. We need 90 or more.`,
+      perf === null ? "" : `${this.src()} gives your site ${perf}/100 on mobile${dPerf !== null ? ` and ${dPerf}/100 on computers` : ""}. We need 90 or more.`,
       oppText || "Compress pictures, remove unused code and plugins, and use caching on your hosting.");
 
     // Google's numbers first; our own browser test when Google's did not run.
     const bh = this.browserHome();
     const ours = " (measured by our own browser test, because Google's test did not run)";
+    const lhNote = this.localLh() ? " (measured by Google's Lighthouse test on our own server)" : "";
     const lcpOurs = m.metrics?.lcpMs == null && bh?.lcpMs != null;
     const lcp = m.metrics?.lcpMs ?? bh?.lcpMs ?? null;
     this.add("speed", "speed.main_content", "Main picture or headline shows up quickly", 2,
       lcp === null ? null : lcp <= 2500 ? 1 : lcp <= 4000 ? 0.6 : Math.max(0, 0.4 - (lcp - 4000) / 10000), "high",
       "The biggest thing on your page (usually the top picture or headline) takes too long to appear.",
-      lcp === null ? "" : `On a phone, your main content appears after ${round1(lcp / 1000)} seconds. It should be 2.5 seconds or less (Largest Contentful Paint)${lcpOurs ? ours : ""}.`,
+      lcp === null ? "" : `On a phone, your main content appears after ${round1(lcp / 1000)} seconds. It should be 2.5 seconds or less (Largest Contentful Paint)${lcpOurs ? ours : lhNote}.`,
       "Make the top picture smaller (under 200 KB, WebP format), load it first, and avoid sliders at the top of the page.");
 
     const clsOurs = m.metrics?.cls == null && bh?.cls != null;
@@ -167,7 +177,7 @@ export class Checks {
     this.add("speed", "speed.stable", "Page does not jump around while loading", 1,
       cls === null ? null : cls <= 0.1 ? 1 : cls <= 0.25 ? 0.5 : 0, "medium",
       "Parts of your page move around while it loads, which makes people tap the wrong thing.",
-      cls === null ? "" : `Layout shift score is ${cls}. It should be 0.1 or less (Cumulative Layout Shift)${clsOurs ? ours : ""}.`,
+      cls === null ? "" : `Layout shift score is ${cls}. It should be 0.1 or less (Cumulative Layout Shift)${clsOurs ? ours : lhNote}.`,
       "Give every picture, video and advert a fixed width and height so space is saved for it before it loads.");
 
     const tbtOurs = m.metrics?.tbtMs == null && bh?.tbtMs != null;
@@ -175,7 +185,7 @@ export class Checks {
     this.add("speed", "speed.reacts", "Page reacts quickly when tapped", 1,
       tbt === null ? null : tbt <= 200 ? 1 : tbt <= 600 ? 0.5 : 0, "high",
       "Your page freezes for a moment before buttons respond.",
-      tbt === null ? "" : `The page is blocked for ${Math.round(tbt)} ms while loading. It should be under 200 ms (Total Blocking Time)${tbtOurs ? ours : ""}.`,
+      tbt === null ? "" : `The page is blocked for ${Math.round(tbt)} ms while loading. It should be under 200 ms (Total Blocking Time)${tbtOurs ? ours : lhNote}.`,
       "Remove plugins and scripts you do not need, and delay chat widgets and trackers until after the page has loaded.");
 
     const ttfb = this.home?.ttfbMs ?? null;
@@ -312,7 +322,7 @@ export class Checks {
     this.add("seo", "seo.google_check", "Google's own search check", 1.5,
       s === null ? null : s >= 95 ? 1 : (s / 95) ** 2, "high",
       "Google's own search check found basic problems on your home page.",
-      s === null ? "" : `Google's search score for your home page is ${s}/100. We require 95 or more.`,
+      s === null ? "" : `The search score from ${this.src()} for your home page is ${s}/100. We require 95 or more.`,
       this.auditTitles("seo") || 'Fix the items listed in Google PageSpeed Insights under "SEO".');
 
     const og = this.home?.og;
@@ -601,7 +611,7 @@ export class Checks {
     this.add("ease", "ease.everyone", "Usable by everyone, including people with disabilities", 2,
       a === null ? null : a >= 95 ? 1 : (a / 95) ** 2, "high",
       "Some people, such as those with poor eyesight, cannot use parts of your site properly.",
-      a === null ? "" : `Google's accessibility score is ${a}/100. We require 95 or more.`,
+      a === null ? "" : `The accessibility score from ${this.src()} is ${a}/100. We require 95 or more.`,
       this.auditTitles("accessibility") || 'Fix the items under "Accessibility" in Google PageSpeed Insights.');
 
     this.add("ease", "ease.tap", "Buttons are easy to tap on a phone", 1,
@@ -739,7 +749,7 @@ export class Checks {
     this.add("trust", "trust.google_check", "Google's safety and quality check", 1,
       bp === null ? null : bp >= 95 ? 1 : (bp / 95) ** 2, "medium",
       "Google found quality or safety problems on your home page.",
-      bp === null ? "" : `Google's best-practice score is ${bp}/100. We require 95 or more.`,
+      bp === null ? "" : `The best-practice score from ${this.src()} is ${bp}/100. We require 95 or more.`,
       this.auditTitles("best-practices") || 'Fix the items under "Best Practices" in Google PageSpeed Insights.');
 
     const gen = this.home?.generator ?? "";

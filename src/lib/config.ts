@@ -17,6 +17,8 @@ const schema = z.object({
   PAGESPEED_API_KEY: z.string().default(""),
   /** Real-browser test in the worker (Chromium through the guarded proxy). */
   ANALYZER_BROWSER: z.enum(["on", "off"]).default("on").transform((v) => v === "on"),
+  /** Our own Lighthouse when Google's PageSpeed test is unavailable (needs ANALYZER_BROWSER=on). */
+  ANALYZER_LIGHTHOUSE: z.enum(["on", "off"]).default("on").transform((v) => v === "on"),
   /** Chromium binary; empty = the one installed for playwright-core. */
   ANALYZER_BROWSER_PATH: z.string().default(""),
   GRADER_FREE_SCAN_LIMIT: z.coerce.number().int().min(1).default(10),

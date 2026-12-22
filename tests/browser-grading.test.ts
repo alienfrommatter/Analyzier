@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { BrowserRunner } from "@/lib/grader/browser";
 import { SiteCrawler } from "@/lib/grader/crawler";
 import { gradeSite } from "@/lib/grader/grader";
+import type { LighthouseRunner } from "@/lib/grader/lighthouse";
+import { normalise, PageSpeedClient } from "@/lib/grader/pagespeed";
 import type { BrowserPageMetrics, BrowserRun } from "@/lib/grader/types";
 import { fakeWeb, goodSite } from "./helpers";
 
@@ -82,5 +84,59 @@ describe("grading with the real-browser test", () => {
     expect(r.reachable).toBe(true);
     expect(check(r, "ease.no_errors").severity).toBe("not_measured");
     expect(r.browser_test).toMatchObject({ ran: false, error: "Chromium missing" });
+  });
+});
+
+/** A Lighthouse-shaped result with the given scores (0-1) and timings. */
+const lhr = (perf: number, seo: number, lcp: number) => ({
+  lighthouseResult: {
+    categories: { performance: { score: perf }, accessibility: { score: 0.96 }, "best-practices": { score: 0.96 }, seo: { score: seo } },
+    audits: {
+      "largest-contentful-paint": { numericValue: lcp, score: lcp <= 2500 ? 1 : 0.3, title: "Largest Contentful Paint" },
+      "cumulative-layout-shift": { numericValue: 0.01, score: 1, title: "CLS" },
+      "total-blocking-time": { numericValue: 40, score: 1, title: "TBT" },
+    },
+  },
+});
+
+describe("grading with our own Lighthouse", () => {
+  const lighthouse = (calls: string[] = []): LighthouseRunner => ({
+    run: async (url) => (calls.push(url), { engine: "lighthouse test", result: normalise(lhr(0.72, 0.8, 3100)), blocked: [], error: null }),
+  });
+  const crawlWith = (lh: LighthouseRunner, pagespeed?: PageSpeedClient) =>
+    new SiteCrawler({ maxPages: 5, fetcher: fakeWeb(goodSite()), lighthouse: lh, pagespeed }).crawl("https://example.co.za");
+
+  it("fills in Google's scores when Google's test did not run, and says so", async () => {
+    const r = gradeSite(await crawlWith(lighthouse()));
+    const perf = check(r, "speed.google_mobile");
+    expect(perf.severity).not.toBe("not_measured");
+    expect(perf.detail).toMatch(/Lighthouse test \(run on our own server/);
+    expect(perf.detail).toContain("72/100");
+    expect(check(r, "seo.google_check").detail).toContain("80/100");
+    expect(check(r, "speed.main_content").detail).toMatch(/Lighthouse test on our own server/);
+    expect(r.lighthouse_test).toMatchObject({ ran: true, engine: "lighthouse test" });
+  });
+
+  it("is not Google's data: the 'no Google data' cap still applies", async () => {
+    const r = gradeSite(await crawlWith(lighthouse()));
+    expect(r.google.measured).toBe(false);
+    expect(["A", "B", "C", "D", "E", "F"]).toContain(r.grade);
+  });
+
+  it("does not run when Google's test answered", async () => {
+    const calls: string[] = [];
+    const google = new PageSpeedClient("key", async () => ({ status: 200, body: JSON.stringify(lhr(0.95, 1, 1200)) }));
+    const r = gradeSite(await crawlWith(lighthouse(calls), google));
+    expect(calls).toHaveLength(0);
+    expect(r.google.measured).toBe(true);
+    expect(check(r, "speed.google_mobile").detail).toMatch(/^Google gives your site 95\/100/);
+    expect(r.lighthouse_test).toMatchObject({ ran: false });
+  });
+
+  it("a Lighthouse failure leaves the Google checks not measured, without failing the scan", async () => {
+    const r = gradeSite(await crawlWith({ run: async () => Promise.reject(new Error("no Chromium")) }));
+    expect(r.reachable).toBe(true);
+    expect(check(r, "speed.google_mobile").severity).toBe("not_measured");
+    expect(r.lighthouse_test).toMatchObject({ ran: false, error: "no Chromium" });
   });
 });

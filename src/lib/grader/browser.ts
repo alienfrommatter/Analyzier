@@ -41,7 +41,8 @@ export interface BrowserRunner {
 
 const MAX_INNER = 4;
 
-const ARGS = [
+/** Hardening flags shared with grader/lighthouse.ts. */
+export const BROWSER_ARGS = [
   // DNS only through the proxy: any lookup the browser tries itself fails.
   "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
   "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
@@ -92,7 +93,7 @@ export class BrowserProbe implements BrowserRunner {
       browser = await chromium.launch({
         executablePath: this.o.executablePath || undefined,
         headless: true,
-        args: ARGS,
+        args: BROWSER_ARGS,
         proxy: { server, bypass: "<-loopback>", username: proxy.username, password: proxy.password },
       });
       out.engine = `chromium ${browser.version()}`;

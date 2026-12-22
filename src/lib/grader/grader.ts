@@ -107,5 +107,8 @@ export function gradeSite(site: SiteData): Report {
     browser_test: site.browser
       ? { ran: !site.browser.error, engine: site.browser.engine, pages: site.browser.pages.length, blocked: site.browser.blocked.length, error: site.browser.error }
       : { ran: false, engine: null, pages: 0, blocked: 0, error: null },
+    lighthouse_test: site.lighthouse
+      ? { ran: !!site.lighthouse.result, engine: site.lighthouse.engine, error: site.lighthouse.error }
+      : { ran: false, engine: null, error: null },
   };
 }

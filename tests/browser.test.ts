@@ -11,9 +11,10 @@ import { connect } from "node:net";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BrowserProbe } from "@/lib/grader/browser";
+import { LighthouseProbe } from "@/lib/grader/lighthouse";
 import { EgressProxy, type EgressOptions } from "@/lib/net/egress-proxy";
 import { resolvePublic } from "@/lib/net/ssrf";
-import type { BrowserRun } from "@/lib/grader/types";
+import type { BrowserRun, LighthouseRun } from "@/lib/grader/types";
 
 const FAKE_PUBLIC = "203.0.113.10";
 let site: Server;
@@ -166,5 +167,31 @@ describe("real browser through the proxy", () => {
   it("stops measuring a page that sends the browser to another website", () => {
     expect(run.pages[2].error).toMatch(/another website/);
     expect(dialled.some((d) => d.includes("elsewhere"))).toBe(false);
+  });
+});
+
+describe("Lighthouse through the proxy", () => {
+  let run: LighthouseRun;
+
+  beforeAll(async () => {
+    dialled = [];
+    secretHits = 0;
+    run = await new LighthouseProbe({ egress: egress() }).run("http://shop.test/");
+  }, 120_000);
+
+  it("produces Google-style scores and timings", () => {
+    expect(run.error).toBeNull();
+    expect(run.engine).toMatch(/^lighthouse \d/);
+    expect(run.result?.scores.performance).toBeGreaterThan(0);
+    expect(run.result?.scores.seo).toBeGreaterThan(0);
+    expect(run.result?.metrics.lcpMs).toBeGreaterThan(0);
+    expect(Object.keys(run.result?.audits ?? {}).length).toBeGreaterThan(20);
+  });
+
+  it("never reaches loopback, private, metadata addresses or other ports", () => {
+    expect(secretHits).toBe(0);
+    expect(dialled.length).toBeGreaterThan(0);
+    expect(dialled.every((d) => d.startsWith(`${FAKE_PUBLIC}:`))).toBe(true);
+    for (const b of ["127.0.0.1", "localhost", "10.0.0.1", "169.254.169.254", "port 8080"]) expect(run.blocked).toContain(b);
   });
 });
