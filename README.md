@@ -89,6 +89,35 @@ Every report stores its `rules_version`, so old results are never re-read under 
 
 Queued checks already count toward the free limit, so sending many requests at once can't get past it.
 
+## Real-browser test
+
+Alongside Google's test, the worker opens the site in Chromium (`playwright-core`, `src/lib/grader/browser.ts`). It opens the home page first, then up to 4 inner pages one after another in the same tab, as a phone visitor clicking through would.
+
+It measures:
+- page-to-page load time (warm cache, scripts and pictures included)
+- main content time (LCP), layout shift and blocking time, which are used only when Google's test didn't run
+- words visible after scripts run
+- uncaught script errors
+- the site's own files that fail to load
+
+Two checks come from it: `ease.no_errors` and `trust.files_load`. With the browser test the report has 89 checks; the rules version is `2026.12.2`.
+
+**SSRF design (blueprint 14 §10).** The browser has no network of its own:
+- All its traffic goes through a proxy inside the worker (`src/lib/net/egress-proxy.ts`). The proxy:
+  - allows ports 80 and 443 only;
+  - checks every address with the same public-address rule as the crawler, then connects to that exact address (no second lookup);
+  - stops at a request and byte budget;
+  - accepts only its own browser (random credentials), on 127.0.0.1.
+- Chromium's own DNS is switched off (`--host-resolver-rules`), loopback isn't exempt from the proxy, and WebRTC can't use non-proxied UDP. Service workers and downloads are off.
+- If a page sends the tab to another website, measuring that page stops.
+
+`tests/browser.test.ts` runs real Chromium against a local site. Loopback, `localhost`, `::1`, private, metadata and non-web-port requests are all refused, and a separate server that counts hits stays at zero.
+
+Settings: `ANALYZER_BROWSER=on|off` (default on) and `ANALYZER_BROWSER_PATH`.
+- The worker needs Chromium: `npx playwright-core install chromium`, or point `ANALYZER_BROWSER_PATH` at an existing install.
+- If the browser is missing or fails, the scan still finishes, and the browser checks show as not measured.
+- Each running scan holds one Chromium (roughly 300–500 MB). Size the worker for its scan concurrency (3 by default).
+
 ## Findings history (staff view)
 
 After each finished check, the worker updates the site's findings in the same transaction as the report (`src/lib/service/findings.ts`). There is one finding per site and check:
@@ -162,6 +191,7 @@ The tests use an in-memory PostgreSQL (PGlite) with the real migrations, and mak
 - service-token checks
 - **tenant isolation** (one organisation can't read another's sites, scans or alerts), at both the API and the **row-level security** layer, run as an ordinary database role
 - the public guest scanner (rate limit, IP never stored)
+- the guarded browser proxy and real Chromium (no route to loopback, private or metadata addresses or other ports; budget; credentials), and grading from browser results
 - the findings history (open, worse/better, resolved only on a conclusive pass, reopened, safe replays) and the staff API (who may call, filters, literal search, audit)
 
 ## Not done yet (honest list)
@@ -170,5 +200,5 @@ The tests use an in-memory PostgreSQL (PGlite) with the real migrations, and mak
 - **CRM tasks from findings.** The blueprint (§6.6) lets a finding become a CRM task through the CRM's approved interface. That interface isn't defined yet, so findings link to no tasks.
 
 - **Signed-in users of the public scanner.** Guests work, counted per hashed IP. Linking checks to a Core Identity login, and buying the paid plan directly, need Core and Payments and aren't built yet.
-- **Playwright/Lighthouse in the worker.** The Standard names them. This build uses a guarded HTML fetcher plus Google's PageSpeed API. Running a real browser needs its own SSRF design, because the browser does its own DNS lookups.
+- **Lighthouse in the worker.** Playwright now runs in the worker (above). Google's PageSpeed API supplies the Lighthouse scores. Running Lighthouse locally as well would go through the same guarded proxy, but isn't built yet.
 - **Live crawl not exercised here.** The build sandbox has no internet, so real websites weren't fetched. The pipeline was checked end to end against a real PostgreSQL 16 (API, then pg-boss, then worker, then result).

@@ -11,7 +11,7 @@ import type { AreaScore, GoogleSummary, PsiResult, Report, SiteData } from "./ty
 
 export const REPORT_VERSION = 2;
 /** Bump when any check, weight, band or cap changes, so stored results stay traceable. */
-export const RULES_VERSION = "2026.12.1";
+export const RULES_VERSION = "2026.12.2";
 
 const ORDER: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, not_measured: 4, pass: 5 };
 
@@ -103,5 +103,9 @@ export function gradeSite(site: SiteData): Report {
       desktop: googleSummary(site.pagespeed?.desktop),
       error: site.pagespeed?.error ?? null,
     },
+    // Provenance of the real-browser test (internal; the presenter does not pass it on).
+    browser_test: site.browser
+      ? { ran: !site.browser.error, engine: site.browser.engine, pages: site.browser.pages.length, blocked: site.browser.blocked.length, error: site.browser.error }
+      : { ran: false, engine: null, pages: 0, blocked: 0, error: null },
   };
 }

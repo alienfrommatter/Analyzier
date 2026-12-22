@@ -15,6 +15,10 @@ const schema = z.object({
   /** Expected token issuer; checked when the token carries one. */
   CORE_ISSUER: z.string().optional(),
   PAGESPEED_API_KEY: z.string().default(""),
+  /** Real-browser test in the worker (Chromium through the guarded proxy). */
+  ANALYZER_BROWSER: z.enum(["on", "off"]).default("on").transform((v) => v === "on"),
+  /** Chromium binary; empty = the one installed for playwright-core. */
+  ANALYZER_BROWSER_PATH: z.string().default(""),
   GRADER_FREE_SCAN_LIMIT: z.coerce.number().int().min(1).default(10),
   GRADER_FREE_SCAN_PERIOD: z.enum(["lifetime", "month"]).default("lifetime"),
   GRADER_PORTAL_PAID_PACKAGES: list("business,business-plus,business-pro,ecosystem,full-service"),

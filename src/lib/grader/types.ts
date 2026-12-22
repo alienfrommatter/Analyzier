@@ -126,6 +126,37 @@ export interface PageSpeedRun {
   error?: string;
 }
 
+/** One page as a real browser saw it (grader/browser.ts). Times in ms from navigation start. */
+export interface BrowserPageMetrics {
+  url: string;
+  status: number | null;
+  /** Opened after another page in the same tab (warm cache, like clicking through). */
+  warm: boolean;
+  ttfbMs: number | null;
+  loadMs: number | null;
+  lcpMs: number | null;
+  cls: number | null;
+  tbtMs: number | null;
+  transferBytes: number | null;
+  /** Words visible after scripts ran. */
+  renderedWords: number;
+  /** Uncaught script errors (first 5). */
+  jsErrors: string[];
+  /** This site's own files (pictures, scripts, styles) that failed to load. */
+  failedFiles: { url: string; status: number }[];
+  error: string | null;
+}
+
+export interface BrowserRun {
+  engine: string;
+  pages: BrowserPageMetrics[];
+  /** Addresses the guarded proxy refused (e.g. private networks). */
+  blocked: string[];
+  budgetHit: boolean;
+  /** Set when the browser test could not run; the browser checks are then not measured. */
+  error: string | null;
+}
+
 /** Everything the crawler learned about a site. */
 export interface SiteData {
   url: string;
@@ -146,6 +177,8 @@ export interface SiteData {
   /** "1.1", "2", "3" or null (negotiated with the server over TLS ALPN). */
   httpVersion: string | null;
   pagespeed: PageSpeedRun | null;
+  /** Real-browser test; null when not run. */
+  browser?: BrowserRun | null;
   error: string | null;
 }
 
@@ -194,6 +227,8 @@ export interface Report {
   counts: Record<"critical" | "high" | "medium" | "low" | "pass" | "not_measured", number>;
   checks: Check[];
   pages_checked: { url: string; status: number; load_ms: number | null }[];
+  /** Whether the real-browser test ran (older reports do not have it). */
+  browser_test?: { ran: boolean; engine: string | null; pages: number; blocked: number; error: string | null };
   google: {
     measured: boolean;
     mobile: GoogleSummary | null;

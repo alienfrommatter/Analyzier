@@ -2,7 +2,7 @@
  * Bot-style crawl of a client website: home page first, then menu links,
  * then other internal links (breadth-first), up to the plan's page limit.
  * Also checks robots.txt, sitemap, llms.txt, the 404 page, http->https,
- * HTTP version and Google PageSpeed.
+ * HTTP version, Google PageSpeed and (when enabled) a real-browser test.
  *
  * Called by: service/scan-service.ts.
  * Security: the start address is checked with assertSafeUrl (DNS included)
@@ -10,6 +10,7 @@
  * are followed; admin, login, cart and checkout pages are skipped.
  */
 import { absolute, hostOf, parsePage } from "./page-parser";
+import type { BrowserRunner } from "./browser";
 import { PageSpeedClient } from "./pagespeed";
 import type { FetchResult, PageFacts, SiteData } from "./types";
 import { assertSafeUrl, normaliseUrl, SsrfBlockedError } from "../net/ssrf";
@@ -27,6 +28,8 @@ export interface CrawlerOptions {
   /** Up-front address check. Defaults: with DNS for real fetches, without for test fetchers. */
   guard?: (url: string) => Promise<URL> | URL;
   tls?: (host: string) => Promise<TlsInfo>;
+  /** Real-browser test (grader/browser.ts), run alongside Google's test. */
+  browser?: BrowserRunner | null;
 }
 
 const SKIP_EXT = /\.(pdf|jpe?g|png|gif|webp|avif|svg|ico|zip|rar|mp4|mp3|mov|avi|docx?|xlsx?|pptx?|css|js|xml|txt|json)$/i;
@@ -50,10 +53,12 @@ export class SiteCrawler {
   private readonly tls: (host: string) => Promise<TlsInfo>;
   private readonly extraLinkChecks: number;
   private readonly pagespeed: PageSpeedClient | null;
+  private readonly browser: BrowserRunner | null;
 
   constructor(opts: CrawlerOptions = {}) {
     this.maxPages = opts.maxPages ?? 5;
     this.pagespeed = opts.pagespeed ?? null;
+    this.browser = opts.browser ?? null;
     this.fetcher = opts.fetcher ?? ((u) => safeFetch(u));
     this.guard = opts.guard ?? (opts.fetcher ? normaliseUrl : assertSafeUrl);
     this.tls = opts.tls ?? (opts.fetcher ? async () => ({ httpVersion: null, daysLeft: null }) : tlsProbe);
@@ -132,13 +137,17 @@ export class SiteCrawler {
     );
 
     const origin = new URL(finalUrl).origin;
-    const [robots, llms, notFound, plain, tls, pagespeed] = await Promise.all([
+    const innerPages = site.pages.slice(1).filter((p) => p.status === 200 && p.isHtml).map((p) => p.url);
+    const [robots, llms, notFound, plain, tls, pagespeed, browser] = await Promise.all([
       this.fetch(`${origin}/robots.txt`),
       this.fetch(`${origin}/llms.txt`),
       this.fetch(`${origin}/hivenest-check-${randomBytes(6).toString("hex")}`),
       site.https ? this.fetch(`http://${new URL(finalUrl).host}/`) : Promise.resolve(null),
       site.https ? this.tls(host) : Promise.resolve({ httpVersion: "1.1", daysLeft: null }),
       this.pagespeed ? this.pagespeed.run(finalUrl) : Promise.resolve(null),
+      this.browser
+        ? this.browser.run(finalUrl, innerPages).catch((e: Error) => ({ engine: "chromium", pages: [], blocked: [], budgetHit: false, error: e.message.slice(0, 200) }))
+        : Promise.resolve(null),
     ]);
 
     site.robotsTxt = robots.status === 200 ? robots.body.slice(0, 100_000) : [404, 410].includes(robots.status) ? "" : null;
@@ -157,6 +166,7 @@ export class SiteCrawler {
     site.httpRedirectsToHttps = !site.https ? false : plain && plain.status !== 0 ? plain.finalUrl.toLowerCase().startsWith("https://") : null;
     site.httpVersion = tls.httpVersion;
     site.pagespeed = pagespeed;
+    site.browser = browser;
     return site;
   }
 

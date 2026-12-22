@@ -10,7 +10,7 @@
  * Called by: grader.ts.
  */
 import { makeCheck, type Check, type PageNote, type Problem } from "./check";
-import type { PageFacts, PsiResult, SiteData } from "./types";
+import type { BrowserPageMetrics, PageFacts, PsiResult, SiteData } from "./types";
 import { createHash } from "node:crypto";
 
 export const AREAS: Record<string, { label: string; question: string; points: number }> = {
@@ -123,6 +123,14 @@ export class Checks {
   private allTypes(): string[] {
     return [...new Set(this.pages.flatMap((p) => p.jsonldTypes))];
   }
+  /** Pages the real browser opened without trouble (empty when it did not run). */
+  private browsed(): BrowserPageMetrics[] {
+    return (this.site.browser?.pages ?? []).filter((p) => !p.error && p.status !== null && p.status < 400);
+  }
+  private browserHome(): BrowserPageMetrics | null {
+    const b = this.browsed();
+    return b.length && !b[0].warm ? b[0] : null;
+  }
   private has(): number | null {
     return this.pages.length ? 1 : null;
   }
@@ -143,25 +151,31 @@ export class Checks {
       perf === null ? "" : `Google gives your site ${perf}/100 on mobile${dPerf !== null ? ` and ${dPerf}/100 on computers` : ""}. We need 90 or more.`,
       oppText || "Compress pictures, remove unused code and plugins, and use caching on your hosting.");
 
-    const lcp = m.metrics?.lcpMs ?? null;
+    // Google's numbers first; our own browser test when Google's did not run.
+    const bh = this.browserHome();
+    const ours = " (measured by our own browser test, because Google's test did not run)";
+    const lcpOurs = m.metrics?.lcpMs == null && bh?.lcpMs != null;
+    const lcp = m.metrics?.lcpMs ?? bh?.lcpMs ?? null;
     this.add("speed", "speed.main_content", "Main picture or headline shows up quickly", 2,
       lcp === null ? null : lcp <= 2500 ? 1 : lcp <= 4000 ? 0.6 : Math.max(0, 0.4 - (lcp - 4000) / 10000), "high",
       "The biggest thing on your page (usually the top picture or headline) takes too long to appear.",
-      lcp === null ? "" : `On a phone, your main content appears after ${round1(lcp / 1000)} seconds. It should be 2.5 seconds or less (Largest Contentful Paint).`,
+      lcp === null ? "" : `On a phone, your main content appears after ${round1(lcp / 1000)} seconds. It should be 2.5 seconds or less (Largest Contentful Paint)${lcpOurs ? ours : ""}.`,
       "Make the top picture smaller (under 200 KB, WebP format), load it first, and avoid sliders at the top of the page.");
 
-    const cls = m.metrics?.cls ?? null;
+    const clsOurs = m.metrics?.cls == null && bh?.cls != null;
+    const cls = m.metrics?.cls ?? bh?.cls ?? null;
     this.add("speed", "speed.stable", "Page does not jump around while loading", 1,
       cls === null ? null : cls <= 0.1 ? 1 : cls <= 0.25 ? 0.5 : 0, "medium",
       "Parts of your page move around while it loads, which makes people tap the wrong thing.",
-      cls === null ? "" : `Layout shift score is ${cls}. It should be 0.1 or less (Cumulative Layout Shift).`,
+      cls === null ? "" : `Layout shift score is ${cls}. It should be 0.1 or less (Cumulative Layout Shift)${clsOurs ? ours : ""}.`,
       "Give every picture, video and advert a fixed width and height so space is saved for it before it loads.");
 
-    const tbt = m.metrics?.tbtMs ?? null;
+    const tbtOurs = m.metrics?.tbtMs == null && bh?.tbtMs != null;
+    const tbt = m.metrics?.tbtMs ?? bh?.tbtMs ?? null;
     this.add("speed", "speed.reacts", "Page reacts quickly when tapped", 1,
       tbt === null ? null : tbt <= 200 ? 1 : tbt <= 600 ? 0.5 : 0, "high",
       "Your page freezes for a moment before buttons respond.",
-      tbt === null ? "" : `The page is blocked for ${Math.round(tbt)} ms while loading. It should be under 200 ms (Total Blocking Time).`,
+      tbt === null ? "" : `The page is blocked for ${Math.round(tbt)} ms while loading. It should be under 200 ms (Total Blocking Time)${tbtOurs ? ours : ""}.`,
       "Remove plugins and scripts you do not need, and delay chat widgets and trackers until after the page has loaded.");
 
     const ttfb = this.home?.ttfbMs ?? null;
@@ -171,17 +185,30 @@ export class Checks {
       ttfb === null ? "" : `Your server took ${ttfb} ms to start answering. It should be under 200 ms (Time To First Byte).`,
       "Turn on page caching, upgrade to faster hosting, or use a content delivery network (CDN).");
 
-    // Page to page (product to product on a shop).
-    const inner = this.pages.slice(1).filter((p) => p.loadMs !== null);
-    const avg = inner.length ? Math.round(sum(inner.map((p) => p.loadMs!)) / inner.length) : null;
-    const slow = [...inner].sort((a, b) => b.loadMs! - a.loadMs!).filter((p) => p.loadMs! > 800).slice(0, 10);
+    // Page to page (product to product on a shop). Best evidence: a real browser
+    // moving from page to page in one tab (warm cache, scripts and pictures included).
+    // Without it, the time to download each page's HTML.
     const shop = this.anyPage((p) => p.ecommerce);
-    this.add("speed", "speed.page_to_page", shop ? "Moving from product to product is quick" : "Moving from page to page is quick", 2,
-      avg === null ? null : avg <= 800 ? 1 : avg <= 1500 ? 0.7 : avg <= 3000 ? 0.35 : 0, "high",
-      shop ? "Opening one product after another is slow, and shoppers give up." : "Each new page takes too long to open, so visitors give up before they see your offer.",
-      avg === null ? "" : `Your other pages took ${avg} ms on average to load. They should take under 800 ms.`,
-      "Cache your pages, shrink pictures, and remove heavy scripts that load on every page.",
-      slow.map((p) => ({ url: p.url, note: `Took ${p.loadMs} ms` })));
+    const label = shop ? "Moving from product to product is quick" : "Moving from page to page is quick";
+    const hint = shop ? "Opening one product after another is slow, and shoppers give up." : "Each new page takes too long to open, so visitors give up before they see your offer.";
+    const fix = "Cache your pages, shrink pictures, and remove heavy scripts that load on every page.";
+    const warm = this.browsed().filter((p) => p.warm && p.loadMs !== null);
+    if (warm.length) {
+      const avg = Math.round(sum(warm.map((p) => p.loadMs!)) / warm.length);
+      const slow = [...warm].sort((a, b) => b.loadMs! - a.loadMs!).filter((p) => p.loadMs! > 1000).slice(0, 10);
+      this.add("speed", "speed.page_to_page", label, 2,
+        avg <= 1000 ? 1 : avg <= 2000 ? 0.7 : avg <= 3500 ? 0.35 : 0, "high", hint,
+        `In a real browser on a phone, moving to your other pages took ${avg} ms on average until each page had fully loaded. It should be under 1 second.`,
+        fix, slow.map((p) => ({ url: p.url, note: `Took ${p.loadMs} ms to fully load` })));
+    } else {
+      const inner = this.pages.slice(1).filter((p) => p.loadMs !== null);
+      const avg = inner.length ? Math.round(sum(inner.map((p) => p.loadMs!)) / inner.length) : null;
+      const slow = [...inner].sort((a, b) => b.loadMs! - a.loadMs!).filter((p) => p.loadMs! > 800).slice(0, 10);
+      this.add("speed", "speed.page_to_page", label, 2,
+        avg === null ? null : avg <= 800 ? 1 : avg <= 1500 ? 0.7 : avg <= 3000 ? 0.35 : 0, "high", hint,
+        avg === null ? "" : `Your other pages took ${avg} ms on average to load. They should take under 800 ms.`,
+        fix, slow.map((p) => ({ url: p.url, note: `Took ${p.loadMs} ms` })));
+    }
 
     const bytes = m.totalBytes ?? null;
     this.add("speed", "speed.page_weight", "Pages are light to download", 1,
@@ -369,7 +396,7 @@ export class Checks {
     this.add("geo", "geo.readable_without_js", "Your words load without special software", 1.5,
       this.home ? (words >= 150 ? 1 : (words / 150) * 0.5) : null, "high",
       "Most of your home page text only appears after scripts run, so many AI tools see an almost empty page.",
-      `Only ${words} words are present in the page as delivered.`,
+      `Only ${words} words are present in the page as delivered.${this.browserHome() ? ` After scripts run, a browser shows ${this.browserHome()!.renderedWords} words.` : ""}`,
       "Make sure your main text is part of the page itself (server-rendered), not loaded later by JavaScript.");
 
     this.add("geo", "geo.llms_txt", "You have a guide file for AI tools", 0.5,
@@ -632,6 +659,15 @@ export class Checks {
       "Visitors cannot reach you in one click from your home page.",
       "No contact link, phone link, email link or WhatsApp link on the home page.",
       'Put a "Contact us" button and a tap-to-call number in the header of every page.');
+
+    const tested = this.browsed();
+    const broken = tested.filter((p) => p.jsErrors.length > 0);
+    this.add("ease", "ease.no_errors", "Pages work without script errors", 1,
+      tested.length ? 1 - broken.length / tested.length : null, "high",
+      "Some of your pages have broken code, so menus, forms or buttons may not work for visitors.",
+      broken.length ? `${broken.length} of ${tested.length} pages we opened in a real browser had script errors.` : `No script errors on the ${tested.length} pages we opened in a real browser.`,
+      "Ask your developer to open the browser console on these pages and fix the errors. Outdated plugins are a common cause.",
+      broken.map((p) => ({ url: p.url, note: p.jsErrors.slice(0, 2).join(" | ") })));
   }
 
   // ------------------------------------------------------------ TRUST (90)
@@ -670,6 +706,15 @@ export class Checks {
       "Some basic protection settings that stop common attacks are switched off.",
       missing.length ? `Missing security headers: ${missing.join(", ")}.` : "All basic security headers present.",
       "Ask your host or developer to add these security headers. Most hosting panels and security plugins can switch them on.");
+
+    const loaded = this.browsed();
+    const failed = loaded.flatMap((p) => p.failedFiles.map((f) => ({ url: p.url, note: `${f.url} answered ${f.status}` })));
+    this.add("trust", "trust.files_load", "Your pictures and files all load", 0.5,
+      loaded.length ? (failed.length === 0 ? 1 : failed.length <= 2 ? 0.5 : 0) : null, "medium",
+      "Some pictures or files on your pages are missing, which looks neglected to visitors.",
+      failed.length ? `${failed.length} of your own files failed to load in a real browser.` : "All of your own files loaded in a real browser.",
+      "Upload the missing files again or remove the references to them. Check after moving or renaming pages.",
+      failed.slice(0, 50));
 
     const mixed = this.pages.flatMap((p) => p.mixedContent.map((m) => ({ url: p.url, note: `Loads insecure file ${m}` })));
     this.add("trust", "trust.mixed", "Secure pages only load secure files", 1,

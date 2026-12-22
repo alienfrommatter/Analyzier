@@ -19,9 +19,9 @@ describe("grading", () => {
     expect(fromPoints(0)).toBe("F");
   });
 
-  it("produces a full, versioned report with 87 checks", async () => {
+  it("produces a full, versioned report with 89 checks", async () => {
     const r = gradeSite(await crawl());
-    expect(r.checks).toHaveLength(87);
+    expect(r.checks).toHaveLength(89);
     expect(r.rules_version).toBe(RULES_VERSION);
     expect(r.points).toBeGreaterThan(0);
     expect(r.points).toBeLessThanOrEqual(MAX_POINTS);

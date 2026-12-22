@@ -24,7 +24,7 @@ function build() {
   // System-scope store for trusted work; forAccount() switches to the tenant pool.
   const store = new GraderStore(dbs.system, { tenantDb: dbs.tenant });
   const queue = new PgBossQueue(c.DATABASE_URL);
-  const crawlers = defaultCrawlerFactory(c.PAGESPEED_API_KEY);
+  const crawlers = defaultCrawlerFactory(c.PAGESPEED_API_KEY, { enabled: c.ANALYZER_BROWSER, executablePath: c.ANALYZER_BROWSER_PATH || undefined });
   const notifier = portalNotifier(store, c.CLIENT_PORTAL_WEBHOOK_URL, c.ANALYZER_PORTAL_TOKEN);
   /** Services bound to one store: the system store, or an account-scoped one. */
   const scoped = (st: GraderStore) => {

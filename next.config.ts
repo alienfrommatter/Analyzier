@@ -29,7 +29,7 @@ const nextConfig: NextConfig = {
   output: "standalone",
   poweredByHeader: false,
   // pg uses optional native bindings; keep it out of the server bundle.
-  serverExternalPackages: ["pg", "pg-boss", "@opentelemetry/api"],
+  serverExternalPackages: ["pg", "pg-boss", "@opentelemetry/api", "playwright-core"],
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

@@ -15,6 +15,7 @@
  * Security: the address is validated here (no DNS) and again with DNS by
  * the crawler before any request is made (net/ssrf.ts).
  */
+import { BrowserProbe } from "../grader/browser";
 import { SiteCrawler } from "../grader/crawler";
 import { gradeSite, RULES_VERSION } from "../grader/grader";
 import { PageSpeedClient } from "../grader/pagespeed";
@@ -36,8 +37,14 @@ const IN_FLIGHT: ScanStatus[] = ["queued", "running"];
 
 export type CrawlerFactory = (maxPages: number) => Pick<SiteCrawler, "crawl">;
 
-export function defaultCrawlerFactory(pagespeedKey: string): CrawlerFactory {
-  return (pages) => new SiteCrawler({ maxPages: pages, pagespeed: new PageSpeedClient(pagespeedKey), extraLinkChecks: pages >= 25 ? 20 : 5 });
+export function defaultCrawlerFactory(pagespeedKey: string, browser: { enabled: boolean; executablePath?: string } = { enabled: false }): CrawlerFactory {
+  return (pages) =>
+    new SiteCrawler({
+      maxPages: pages,
+      pagespeed: new PageSpeedClient(pagespeedKey),
+      extraLinkChecks: pages >= 25 ? 20 : 5,
+      browser: browser.enabled ? new BrowserProbe({ executablePath: browser.executablePath }) : null,
+    });
 }
 
 export const MSG = {
