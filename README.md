@@ -249,6 +249,16 @@ The tests use an in-memory PostgreSQL (PGlite) with the real migrations, and mak
 - the guarded browser proxy, real Chromium and real Lighthouse (no route to loopback, private or metadata addresses or other ports; budget; credentials), and grading from browser results
 - the findings history (open, worse/better, resolved only on a conclusive pass, reopened, safe replays) and the staff API (who may call, filters, literal search, audit)
 
+## Keeping results (2 years)
+
+Once a day the worker deletes results older than `ANALYZER_RETENTION_DAYS` (default 730 days, the owner's decision in DECISION-008 §2.13):
+- finished checks and their reports;
+- Website Watch alerts;
+- finding history;
+- findings neither seen nor fixed in that time.
+
+It never deletes accounts, websites, Watch settings, the audit log, or checks still running. Checks that used the free allowance are remembered on the account first (`expired_counted_scans`), so deleting old results never gives free checks back. It works in batches of 1,000 and refuses any period under 30 days (`src/lib/service/store.ts`, `purgeOlderThan`; tests in `tests/retention.test.ts`).
+
 ## Not done yet (honest list)
 
 - **The staff permission must be added in Core.** Staff sign in through Core, but Core's permission list is fixed in its code (`app/authorization.py`) and has no Analyzer permission yet. Until Core adds `analyzer.findings.view`, it can't go on a role, so nobody can open the findings view. That's safe, but it needs the Core team. The finer per-role design (blueprint 14 ANALYZER-S19) is still open.

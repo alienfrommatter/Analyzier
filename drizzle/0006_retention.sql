@@ -1,0 +1,1 @@
+ALTER TABLE "grader_accounts" ADD COLUMN "expired_counted_scans" integer DEFAULT 0 NOT NULL;

@@ -10,6 +10,8 @@ import { PgBoss } from "pg-boss";
 
 export const SCAN_QUEUE = "analyzer-scan";
 export const WATCH_QUEUE = "analyzer-watch-tick";
+/** Daily: deletes results older than the retention period (DECISION-008 §2.13). */
+export const RETENTION_QUEUE = "analyzer-retention";
 
 export interface JobQueue {
   enqueueScan(scanId: number): Promise<void>;
@@ -28,6 +30,7 @@ export class PgBossQueue implements JobQueue {
         await boss.start();
         await boss.createQueue(SCAN_QUEUE, { retryLimit: 2, retryDelay: 30, retryBackoff: true, expireInSeconds: 300 });
         await boss.createQueue(WATCH_QUEUE, { retryLimit: 0, expireInSeconds: 600 });
+        await boss.createQueue(RETENTION_QUEUE, { retryLimit: 1, retryDelay: 600, expireInSeconds: 3600 });
         return boss;
       })();
     }

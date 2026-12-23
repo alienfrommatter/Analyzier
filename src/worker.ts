@@ -8,10 +8,11 @@
  * Several workers can run at once; pg-boss hands each job to one of them.
  * Monitoring (when MONITORING_URL is set): "worker_heartbeat" every 5 minutes,
  * "scan_engine" healthy after a finished check, unhealthy on an unexpected failure.
+ * Retention: once a day, results older than ANALYZER_RETENTION_DAYS are deleted.
  * Fairness: at most 3 checks at a time per worker, so one customer cannot
  * hold every slot (blueprint 14 §11.3).
  */
-import { SCAN_QUEUE, WATCH_QUEUE } from "./lib/jobs/queue";
+import { RETENTION_QUEUE, SCAN_QUEUE, WATCH_QUEUE } from "./lib/jobs/queue";
 import { config } from "./lib/config";
 import { BrowserProbe } from "./lib/grader/browser";
 import { getServices } from "./lib/server/services";
@@ -45,6 +46,16 @@ async function main() {
     if (n) console.info(`[watch] checked ${n} site(s)`);
     // Heartbeat: the worker and its schedule are alive (metric = sites watched this round).
     await s.monitoring.report("worker_heartbeat", "healthy", n);
+  });
+
+  // Daily at 03:17 UTC: delete results older than ANALYZER_RETENTION_DAYS (default 2 years,
+  // DECISION-008 §2.13). pg-boss runs each scheduled job once, however many workers there are.
+  await boss.schedule(RETENTION_QUEUE, "17 3 * * *");
+  await boss.work(RETENTION_QUEUE, { batchSize: 1 }, async () => {
+    const days = c.ANALYZER_RETENTION_DAYS;
+    const r = await s.store.purgeOlderThan(new Date(Date.now() - days * 86_400_000));
+    console.info(`[retention] older than ${days} days: deleted ${r.checks} check(s), ${r.alerts} alert(s), ${r.findingHistory} finding history row(s), ${r.findings} finding(s)`);
+    await s.store.audit({ accountId: null, actor: "system:retention", action: "retention.purge", after: { days, ...r } });
   });
 
   console.info("[worker] ready");

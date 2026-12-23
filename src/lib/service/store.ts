@@ -44,6 +44,18 @@ export type ScanStatus = "queued" | "running" | "done" | "partial" | "failed" | 
 const USING_ALLOWANCE: ScanStatus[] = ["queued", "running", "done", "partial"];
 /** Finished scans with a usable report. */
 const HAS_REPORT: ScanStatus[] = ["done", "partial"];
+/** Finished states: only these are ever deleted by retention. */
+const FINISHED: ScanStatus[] = ["done", "partial", "failed", "blocked", "timed_out"];
+
+/** What one retention run deleted. */
+export interface RetentionResult {
+  checks: number;
+  alerts: number;
+  findingHistory: number;
+  findings: number;
+  /** Deleted checks that had used the free allowance, now remembered on their accounts. */
+  freeChecksRemembered: number;
+}
 
 /** Same site whether or not the address has "www.". */
 export function siteHost(host: string): string {
@@ -222,7 +234,71 @@ export class GraderStore {
     const conds = [eq(scans.accountId, accountId), eq(scans.countsTowardLimit, true), inArray(scans.status, USING_ALLOWANCE)];
     if (since) conds.push(gte(scans.createdAt, since));
     const [row] = await this.db.select({ n: sql<number>`count(*)::int` }).from(scans).where(and(...conds));
-    return Number(row?.n ?? 0);
+    let n = Number(row?.n ?? 0);
+    // Lifetime counts include checks the retention clean-up deleted, so deleting never refunds them.
+    // (A "since" window starts within the last month, long after anything retention deletes.)
+    if (!since) {
+      const [a] = await this.db.select({ e: accounts.expiredCountedScans }).from(accounts).where(eq(accounts.id, accountId));
+      n += Number(a?.e ?? 0);
+    }
+    return n;
+  }
+
+  // --------------------------------------------------------- retention
+
+  /**
+   * Deletes results older than `cutoff` (DECISION-008 §2.13: kept 2 years):
+   * finished checks with their reports, Website Watch alerts, finding history,
+   * and findings neither seen nor fixed since. Checks that used the free
+   * allowance are first added to their account's expiredCountedScans, in the
+   * same transaction, so the allowance never goes back up. Checks still
+   * queued or running are left alone. Works in batches so no transaction holds
+   * many rows. Needs system scope (the worker's connection).
+   * Not touched: accounts, websites and their Watch settings, and the audit log.
+   */
+  async purgeOlderThan(cutoff: Date, batch = 1000): Promise<RetentionResult> {
+    if (!(cutoff instanceof Date) || Number.isNaN(cutoff.getTime())) throw new Error("bad cutoff");
+    if (cutoff.getTime() > Date.now() - 30 * 86_400_000) throw new Error("retention cutoff must be at least 30 days ago");
+    const out: RetentionResult = { checks: 0, alerts: 0, findingHistory: 0, findings: 0, freeChecksRemembered: 0 };
+
+    for (;;) {
+      const done = await this.db.transaction(async (tx) => {
+        const old = await tx
+          .select({ id: scans.id, accountId: scans.accountId, counted: scans.countsTowardLimit, status: scans.status })
+          .from(scans)
+          .where(and(sql`${scans.createdAt} < ${cutoff}`, inArray(scans.status, FINISHED)))
+          .orderBy(asc(scans.id))
+          .limit(batch)
+          .for("update", { skipLocked: true });
+        if (!old.length) return true;
+        const perAccount = new Map<number, number>();
+        for (const r of old) {
+          if (r.counted && (USING_ALLOWANCE as string[]).includes(r.status)) perAccount.set(r.accountId, (perAccount.get(r.accountId) ?? 0) + 1);
+        }
+        for (const [accountId, n] of perAccount) {
+          await tx.update(accounts).set({ expiredCountedScans: sql`${accounts.expiredCountedScans} + ${n}` }).where(eq(accounts.id, accountId));
+          out.freeChecksRemembered += n;
+        }
+        await tx.delete(scans).where(inArray(scans.id, old.map((r) => r.id)));
+        out.checks += old.length;
+        return old.length < batch;
+      });
+      if (done) break;
+    }
+
+    const sweep = async (table: string, where: SQL): Promise<number> => {
+      let total = 0;
+      for (;;) {
+        const r = await this.db.execute(sql`delete from ${sql.identifier(table)} where id in (select id from ${sql.identifier(table)} where ${where} limit ${batch})`);
+        const n = Number((r as { rowCount?: number | null }).rowCount ?? (r as { affectedRows?: number }).affectedRows ?? 0);
+        total += n;
+        if (n < batch) return total;
+      }
+    };
+    out.alerts = await sweep("grader_watch_events", sql`created_at < ${cutoff}`);
+    out.findingHistory = await sweep("grader_finding_events", sql`created_at < ${cutoff}`);
+    out.findings = await sweep("grader_findings", sql`greatest(last_seen_at, coalesce(resolved_at, last_seen_at)) < ${cutoff}`);
+    return out;
   }
 
   /** Latest finished scan with a report (done or partial). */

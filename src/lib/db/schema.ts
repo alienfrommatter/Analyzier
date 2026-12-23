@@ -23,6 +23,12 @@ export const accounts = pgTable("grader_accounts", {
   portalPackage: varchar("portal_package", { length: 64 }),
   planExpiresAt: ts("plan_expires_at"),
   widgetActivatedAt: ts("widget_activated_at"),
+  /**
+   * Checks that used up the free allowance and were later deleted by the
+   * retention clean-up (DECISION-008 §2.13). Added to the count so that
+   * deleting old results never hands back free checks.
+   */
+  expiredCountedScans: integer("expired_counted_scans").notNull().default(0),
   createdAt: ts("created_at").notNull().defaultNow(),
   updatedAt: ts("updated_at").notNull().defaultNow(),
 });

@@ -27,6 +27,8 @@ const schema = z.object({
   ANALYZER_BROWSER_PATH: z.string().default(""),
   GRADER_FREE_SCAN_LIMIT: z.coerce.number().int().min(1).default(10),
   GRADER_FREE_SCAN_PERIOD: z.enum(["lifetime", "month"]).default("lifetime"),
+  /** Days results are kept before the daily clean-up deletes them (DECISION-008 §2.13: 2 years). At least 30. */
+  ANALYZER_RETENTION_DAYS: z.coerce.number().int().min(30).max(3650).default(730),
   GRADER_PORTAL_PAID_PACKAGES: list("business,business-plus,business-pro,ecosystem,full-service"),
   /** The Analyzer's own Core service key (hnsp_...), for calls to Communications, Monitoring and CRM. */
   ANALYZER_SERVICE_KEY: z.string().default(""),

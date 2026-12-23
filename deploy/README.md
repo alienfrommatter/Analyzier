@@ -91,6 +91,7 @@ docker compose up -d --build                      # migrate runs first; app and 
 - **Daily backup.** `deploy/backup.sh` writes a `pg_dump` (custom format) to `/var/backups/hivenest-analyzer` and keeps 14 days. Run it from cron, for example `17 2 * * *`.
   - It must also copy each file **off the server**. Set `BACKUP_COPY_CMD`, for example `rclone copy` to off-site storage. Until that's set, the script warns on every run.
   - It runs as the PostgreSQL superuser, because the tables have forced row-level security and even their owner would back up nothing.
+- **Results are kept 2 years** (DECISION-008 §2.13). The worker deletes older checks, alerts and finding history every day at 03:17 UTC, and logs `[retention] ... deleted N check(s)`. Each run is also written to the audit log as `retention.purge`. Backups keep their own 14 days, so deleted results disappear from backups 14 days later. The period is `ANALYZER_RETENTION_DAYS` (default 730).
 - **Monthly restore test.** `deploy/restore-test.sh <file.dump>` restores into a throwaway container, counts the rows, and prints `RESTORE TEST PASSED`. Record that line.
 
 ## Why the worker's container settings look like this

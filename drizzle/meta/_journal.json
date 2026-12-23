@@ -43,6 +43,13 @@
       "when": 1797960973282,
       "tag": "0005_finding_crm_task",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798056707918,
+      "tag": "0006_retention",
+      "breakpoints": true
     }
   ]
 }

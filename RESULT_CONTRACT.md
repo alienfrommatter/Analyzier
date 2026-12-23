@@ -174,14 +174,21 @@ Every error is JSON: `{error, message}`. `message` is plain language, safe to sh
 
 ## 15. Retention and deletion
 
-- **Today nothing is deleted.** Checks, reports, findings history and alerts are kept indefinitely. Only rate-limit counters are cleared after a day.
-- **Owner decision (DECISION-008 §2.13, 2026-12-23): results are kept for 2 years.** The automatic clean-up isn't built yet. Once it is, results older than 2 years will answer `404`. CLARUS should keep its own record of which result it used (§7), rather than assume the Analyzer still has it.
+**Owner decision (DECISION-008 §2.13, 2026-12-23): results are kept for 2 years.**
+- Once a day (03:17 UTC) the worker deletes:
+  - finished checks and their reports created more than 2 years ago;
+  - Website Watch alerts and finding history older than that;
+  - findings neither seen nor fixed in that time.
+- Older results then answer `404`, and leave `history` and `sites`. CLARUS should keep its own record of which result it used (§7).
+- **Kept:** accounts, websites, Watch settings, and the audit log. Checks still queued or running are never deleted.
+- Deleting never gives free checks back: deleted checks that used the free allowance are remembered on the account.
+- The period is the setting `ANALYZER_RETENTION_DAYS` (default 730, at least 30).
 
 ## 16. Open items before acceptance
 
 1. The CLARUS owner accepts this contract, or asks for changes.
 2. ~~Plan view for CLARUS~~: decided, the client's own view (§4).
-3. ~~Retention period~~: decided, 2 years (§15). The clean-up job is still to build.
+3. ~~Retention period~~: decided and built, 2 years (§15).
 4. ~~Organisation-bound keys~~: decided, one key for now (§3).
 5. **A real CLARUS test:** run representative requests with CLARUS's own key against a staging Analyzer, including the failure cases (401, 404, partial, failed). That needs the staging server.
 
