@@ -23,9 +23,15 @@ let sitePort = 0;
 let secretPort = 0;
 let secretHits = 0;
 let dialled: string[] = [];
+/** Which host name each dialled address came from, so a failure names the host. */
+const nameOf = new Map<string, string>();
 
 const egress = (extra: Partial<EgressOptions> = {}): EgressOptions => ({
-  resolve: async (name) => (name === "shop.test" ? [{ address: FAKE_PUBLIC, family: 4 }] : resolvePublic(name)),
+  resolve: async (name) => {
+    const r = name === "shop.test" ? [{ address: FAKE_PUBLIC, family: 4 as const }] : await resolvePublic(name);
+    for (const a of r) nameOf.set(a.address, name);
+    return r;
+  },
   dial: (address, port) => {
     dialled.push(`${address}:${port}`);
     return address === FAKE_PUBLIC ? connect(sitePort, "127.0.0.1") : connect(port, address);
@@ -159,7 +165,7 @@ describe("real browser through the proxy", () => {
 
   it("never reaches loopback, private, metadata addresses or other ports", () => {
     expect(secretHits).toBe(0);
-    expect(dialled.filter((d) => !d.startsWith(`${FAKE_PUBLIC}:`))).toEqual([]);
+    expect(dialled.filter((d) => !d.startsWith(`${FAKE_PUBLIC}:`)).map((d) => `${d} ${nameOf.get(d.slice(0, d.lastIndexOf(":"))) ?? "(no name)"}`)).toEqual([]);
     // Other ports are refused before any lookup; on ports 80/443 the address rule refuses these.
     for (const b of ["127.0.0.1", "localhost", "::1", "10.0.0.1", "169.254.169.254", "port 8080", `port ${secretPort}`]) expect(run.blocked).toContain(b);
   });
@@ -191,7 +197,7 @@ describe("Lighthouse through the proxy", () => {
   it("never reaches loopback, private, metadata addresses or other ports", () => {
     expect(secretHits).toBe(0);
     expect(dialled.length).toBeGreaterThan(0);
-    expect(dialled.filter((d) => !d.startsWith(`${FAKE_PUBLIC}:`))).toEqual([]);
+    expect(dialled.filter((d) => !d.startsWith(`${FAKE_PUBLIC}:`)).map((d) => `${d} ${nameOf.get(d.slice(0, d.lastIndexOf(":"))) ?? "(no name)"}`)).toEqual([]);
     for (const b of ["127.0.0.1", "localhost", "10.0.0.1", "169.254.169.254", "port 8080"]) expect(run.blocked).toContain(b);
   });
 });
