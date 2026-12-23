@@ -16,7 +16,7 @@ export const maxDuration = 150;
 async function handle(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
   try {
     const path = (await ctx.params).path.join("/");
-    const r = await getServices().portalApi.handle(req.method, path, credentialOf(req.headers), await readJson(req), true);
+    const r = await getServices().portalApi.handle(req.method, path, credentialOf(req.headers), await readJson(req), true, req.headers.get("x-core-user-session"));
     return json(r.status, r.body);
   } catch (e) {
     return safeError(e);

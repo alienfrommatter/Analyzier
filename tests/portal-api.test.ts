@@ -220,4 +220,12 @@ describe("portal API: a problem becomes a CRM task", () => {
     expect((await api.handle("POST", path.replace(ORG, "acme"), auth, null, false, SESSION)).status).toBe(422);
     expect(crm.calls).toHaveLength(0);
   });
+  it("the site report says CRM is connected and which problems are already on the task list", async () => {
+    const crm = fakeCrm(() => new Response(JSON.stringify({ id: TASK }), { status: 201 }));
+    const { api, auth, path, finding } = await withFinding(crm);
+    const report = async () => (await api.handle("GET", `/orgs/${ORG}/sites/${finding.siteId}/report`, auth, null)).body as { crm: { enabled: boolean; tasks: Record<string, string> } };
+    expect((await report()).crm).toEqual({ enabled: true, tasks: {} });
+    await api.handle("POST", path, auth, null, false, SESSION);
+    expect((await report()).crm.tasks).toEqual({ [finding.checkId]: TASK });
+  });
 });

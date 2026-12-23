@@ -11,7 +11,7 @@
  *
  * @var array       $sites       sites with latest grade
  * @var int         $siteId      selected site
- * @var array|null  $detail      site report payload (site, report, history, watch, watch_options, allowance)
+ * @var array|null  $detail      site report payload (site, report, history, watch, watch_options, allowance, crm)
  * @var array       $alerts      latest Website Watch alerts
  * @var array|null  $allowance   scans used/left
  * @var string|null $unavailable message when the Analyzer cannot be reached
@@ -54,6 +54,8 @@ $watch = $detail['watch'] ?? null;
 $allowance = $detail['allowance'] ?? ($allowance ?? null);
 $paid = ($allowance['plan'] ?? 'free') === 'paid';
 $token = $csrfToken ?? '';
+// CRM task list: offered only when the Analyzer has CRM connected; tasks = check id => CRM task id.
+$crm = $detail['crm'] ?? ['enabled' => false, 'tasks' => []];
 
 ob_start();
 ?>
@@ -238,6 +240,18 @@ ob_start();
                     <span class="badge badge-<?= $badge ?>"><?= $e($p['priority']) ?></span>
                     <strong><?= $e($p['label']) ?></strong> <span class="wh-muted">&middot; <?= $e($p['area']) ?></span>
                     <p class="wh-hint"><?= $e($p['hint']) ?></p>
+                <?php endif; ?>
+                <?php if (!empty($crm['enabled'])): ?>
+                    <?php if (isset($crm['tasks'][$p['id']])): ?>
+                    <p class="wh-muted wh-task-done">On your task list.</p>
+                    <?php else: ?>
+                    <form method="post" action="/website-health/task" class="wh-task-form">
+                        <input type="hidden" name="_token" value="<?= $e($token) ?>">
+                        <input type="hidden" name="site_id" value="<?= (int)$siteId ?>">
+                        <input type="hidden" name="check" value="<?= $e($p['id']) ?>">
+                        <button type="submit" class="btn btn-sm">Add to our task list</button>
+                    </form>
+                    <?php endif; ?>
                 <?php endif; ?>
             </li>
             <?php endforeach; ?>

@@ -12,6 +12,7 @@
  *   POST /website-health/activate   activate   (dashboard widget button)
  *   POST /website-health/check      check      (check a website now)
  *   POST /website-health/watch      watch      (switch Website Watch on/off)
+ *   POST /website-health/task       task       (add a problem to the organisation's CRM task list)
  *
  * Security: organisation always from the logged-in user; every POST checks
  * the double-submit CSRF token; site ids are integers and the Analyzer
@@ -81,6 +82,35 @@ class WebsiteHealthController extends Controller
     }
 
     /** Loads everything the page needs and renders it. */
+    /**
+     * Adds one problem to the organisation's task list in CRM, as the signed-in person:
+     * their Core session goes to the Analyzer, which asks CRM. CRM decides whether they
+     * may (Core permission and approval policy) and the Analyzer passes its reason on.
+     */
+    public function task(Request $request): Response
+    {
+        $org = $this->getCurrentOrganisationId();
+        $session = $this->getAuth()->getSessionToken();
+        if ($org === null || $session === null || !$this->validateCsrf($request)) {
+            return $this->error('Your session has expired. Please refresh the page and try again.', 419);
+        }
+        $p = $request->getBodyParams();
+        $siteId = (int)($p['site_id'] ?? 0);
+        $check = (string)($p['check'] ?? '');
+        if ($siteId <= 0 || !preg_match('/^[a-z0-9._-]{1,64}$/', $check)) {
+            return $this->page($org, $siteId, ['type' => 'warning', 'message' => 'We could not tell which problem to add. Please try again.']);
+        }
+        $res = $this->analyzer()->addToTaskList($org, $siteId, $check, $session);
+        if ($res['ok']) {
+            $notice = empty($res['data']['created'])
+                ? ['type' => 'success', 'message' => 'This problem is already on your task list.']
+                : ['type' => 'success', 'message' => 'Added to your task list.'];
+        } else {
+            $notice = ['type' => 'warning', 'message' => $res['message']];
+        }
+        return $this->page($org, $siteId, $notice);
+    }
+
     private function page(string $org, int $siteId, ?array $notice = null): Response
     {
         $api = $this->analyzer();

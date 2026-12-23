@@ -101,6 +101,8 @@
 .wh-recommend .fa-lightbulb { color: var(--color-warning, #ff8800); }
 .wh-watch-form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .wh-watch-form .wh-muted { flex-basis: 100%; }
+.wh-task-form { margin: 0.5rem 0 0; }
+.wh-task-done { margin: 0.5rem 0 0; font-size: 0.875rem; }
 .wh-alerts { list-style: none; padding: 0; }
 .wh-alerts li { padding: 0.4rem 0; }
 

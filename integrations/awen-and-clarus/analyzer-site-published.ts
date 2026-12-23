@@ -14,15 +14,15 @@
  *
  * Security:
  *  - Server-side only. Never import this into a client component: it reads a
- *    service token from the environment.
- *  - The token is a Core-signed service JWT for service "awen" (or "clarus") with scope
- *    "analyzer:write:scan" (and ideally an "org" claim for the organisation).
+ *    service key from the environment.
+ *  - The key is the Core service key (hnsp_...) of principal "awen" (or "clarus")
+ *    with scope "analyzer:write:scan". The Analyzer checks it with Core.
  *  - Fire-and-forget with a short timeout: publishing must never fail or hang
  *    because the Analyzer is down.
  *
  * Env:
  *  ANALYZER_API_BASE_URL   e.g. https://analyzer.hivenest.co.za
- *  ANALYZER_SERVICE_TOKEN  service JWT from Core (never commit it)
+ *  ANALYZER_SERVICE_TOKEN  the Core service key, hnsp_... (secret store only, never commit it)
  */
 
 export interface SitePublishedInput {

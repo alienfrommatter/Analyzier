@@ -15,9 +15,10 @@
  * makes one attempt, waits long enough for a check, and returns the
  * Analyzer's status and plain message so the page can show it.
  *
- * Security: service JWT from env (ANALYZER_SERVICE_TOKEN, scopes
+ * Security: the portal's Core service key (hnsp_...) from env (ANALYZER_SERVICE_TOKEN, scopes
  * analyzer:read:report analyzer:write:scan analyzer:write:plan). The org id
- * always comes from the logged-in user, never from the request.
+ * always comes from the logged-in user, never from the request. "Add to our
+ * task list" also sends the person's Core session, because CRM acts for people.
  */
 
 declare(strict_types=1);
@@ -30,6 +31,7 @@ class AnalyzerApiClient
 {
     private const READ_TIMEOUT = 10;
     private const CHECK_TIMEOUT = 150;   // a full website check
+    private const TASK_TIMEOUT = 25;     // the Analyzer allows CRM 15 s; wait longer, so a slow CRM isn't shown as a failure
 
     private string $baseUrl;
     private string $token;
@@ -73,6 +75,23 @@ class AnalyzerApiClient
         return $this->send('PUT', '/orgs/' . rawurlencode($org) . "/sites/{$siteId}/watch", ['on' => $on, 'frequency' => $frequency]);
     }
 
+    /**
+     * "Add to our task list": the Analyzer makes a CRM task for this problem as the
+     * signed-in person (CRM only creates tasks for people), so their Core session goes
+     * with it. $org must be the Core organisation id. Safe to repeat: a problem is
+     * added once (200 with created=false the second time).
+     */
+    public function addToTaskList(string $org, int $siteId, string $checkId, string $coreSession): array
+    {
+        return $this->send(
+            'POST',
+            '/orgs/' . rawurlencode($org) . "/sites/{$siteId}/findings/" . rawurlencode($checkId) . '/crm-task',
+            [],
+            self::TASK_TIMEOUT,
+            ['X-Core-User-Session: ' . $coreSession]
+        );
+    }
+
     public function alerts(string $org, int $siteId): array
     {
         return $this->send('GET', '/orgs/' . rawurlencode($org) . "/sites/{$siteId}/alerts");
@@ -94,7 +113,7 @@ class AnalyzerApiClient
      * @return array{ok:bool, status:int, data:array, message:string}
      *         message is the Analyzer's plain-language text, safe to show.
      */
-    private function send(string $method, string $path, array $body = [], int $timeout = self::READ_TIMEOUT): array
+    private function send(string $method, string $path, array $body = [], int $timeout = self::READ_TIMEOUT, array $extraHeaders = []): array
     {
         if ($this->token === '') {
             return ['ok' => false, 'status' => 0, 'data' => [], 'message' => 'Website Health is not set up yet.'];
@@ -106,12 +125,12 @@ class AnalyzerApiClient
             CURLOPT_TIMEOUT => $timeout,
             CURLOPT_CONNECTTIMEOUT => 5,
             CURLOPT_SSL_VERIFYPEER => true,
-            CURLOPT_HTTPHEADER => [
+            CURLOPT_HTTPHEADER => array_merge([
                 'Authorization: Bearer ' . $this->token,
                 'Accept: application/json',
                 'Content-Type: application/json',
                 'User-Agent: HiveNest-Portal/1.0',
-            ],
+            ], $extraHeaders),
         ];
         if ($method !== 'GET') {
             $opts[CURLOPT_POSTFIELDS] = json_encode($body);

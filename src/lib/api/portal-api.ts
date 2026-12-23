@@ -306,6 +306,14 @@ export class PortalApi {
         watch: watchSummary(await c.store.watch(siteId)),
         watch_options: c.plans.watchFrequencies(plan),
         allowance: await c.plans.allowance(account),
+        // "Add to our task list" (POST .../findings/{check}/crm-task): offered only when CRM is
+        // connected; problems already on the list map to their CRM task id.
+        crm: {
+          enabled: !!this.d.crm?.enabled,
+          tasks: Object.fromEntries(
+            (await c.store.findingsForSite(siteId)).filter((f) => f.crmTaskId && f.status !== "resolved").map((f) => [f.checkId, f.crmTaskId]),
+          ),
+        },
       },
     };
   }
