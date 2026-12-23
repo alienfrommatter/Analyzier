@@ -210,7 +210,9 @@ npm run dev                        # API on :3000
 npm run worker                     # background checks + Website Watch (every 5 minutes)
 ```
 
-Production: `npm run build && npm start` for the API (`output: "standalone"`), plus `npm run worker:start` for one or more workers. Health checks: `/api/health` and `/api/health/ready` (the second also checks the database).
+Production runs in Docker Compose: see **[deploy/README.md](deploy/README.md)** for the images, settings, TLS, backups, upgrades and rollback.
+Without Docker: `npm run build && npm start` for the API (`output: "standalone"`), and `npm run build:worker && npm run worker:start` for one or more workers. Migrations: `DATABASE_URL=<migrate account> npm run db:migrate:prod` (after `build:worker`).
+Health checks: `/api/health` and `/api/health/ready` (the second also checks the database).
 
 ## Tests
 

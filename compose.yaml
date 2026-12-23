@@ -1,0 +1,84 @@
+# HiveNest Analyzer: one server, Docker Compose (Stack Standard; see deploy/README.md).
+#   deploy/make-env.sh                 # once: settings files with random DB passwords
+#   docker compose up -d --build       # database, migrations, app, worker
+# The app listens on 127.0.0.1 only; the server's reverse proxy adds TLS in front of it.
+name: hivenest-analyzer
+
+x-hardening: &hardening
+  restart: unless-stopped
+  read_only: true
+  tmpfs: ["/tmp"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: "20m", max-file: "5" }
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    env_file: deploy/postgres.env
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/postgres:/docker-entrypoint-initdb.d:ro
+    networks: [db]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d analyzer"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+  migrate:
+    <<: *hardening
+    build: { context: ., target: migrate }
+    image: hivenest/analyzer-migrate:${ANALYZER_VERSION:-local}
+    restart: "no"
+    env_file: deploy/migrate.env
+    networks: [db]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  app:
+    <<: *hardening
+    build: { context: ., target: app }
+    image: hivenest/analyzer-app:${ANALYZER_VERSION:-local}
+    env_file: deploy/analyzer.env
+    ports: ["127.0.0.1:${ANALYZER_PORT:-3100}:3000"]
+    networks: [db, out]
+    mem_limit: 768m
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  worker:
+    <<: *hardening
+    build: { context: ., target: worker }
+    image: hivenest/analyzer-worker:${ANALYZER_VERSION:-local}
+    env_file: deploy/analyzer.env
+    networks: [db, out]
+    # Chromium: reap its child processes, give it shared memory, and let it build its
+    # sandbox as a non-root user: Docker's default seccomp rules + clone/unshare only,
+    # and CAP_SYS_CHROOT (in Docker's defaults; the sandbox chroots into an empty dir).
+    init: true
+    shm_size: "1gb"
+    cap_add: [SYS_CHROOT]
+    security_opt:
+      - "no-new-privileges:true"
+      - "seccomp=./deploy/chromium-seccomp.json"
+    tmpfs: ["/tmp", "/home/pwuser"]
+    mem_limit: 3g
+    cpus: 2
+    stop_grace_period: 40s
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+volumes:
+  pgdata:
+
+networks:
+  # The database network has no route out; PostgreSQL is never published.
+  db: { internal: true }
+  out: {}

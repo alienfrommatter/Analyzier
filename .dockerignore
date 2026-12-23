@@ -1,0 +1,12 @@
+# Keep secrets, local builds and history out of the image build.
+.env
+.env.*
+!.env.example
+.git
+node_modules
+.next
+dist
+coverage
+tests
+*.tsbuildinfo
+deploy/secrets

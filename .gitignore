@@ -11,3 +11,8 @@ next-env.d.ts
 !.env.example
 
 .DS_Store
+dist/
+
+# Real deployment settings (made by deploy/make-env.sh). Never commit.
+deploy/*.env
+!deploy/*.env.example

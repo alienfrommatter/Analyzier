@@ -17,7 +17,9 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "worker": "tsx --conditions=react-server src/worker.ts",
-    "worker:start": "NODE_ENV=production tsx --conditions=react-server src/worker.ts"
+    "worker:start": "node --conditions=react-server dist/worker.mjs",
+    "build:worker": "esbuild src/worker.ts src/migrate.ts --bundle --platform=node --format=esm --target=node22 --packages=external --conditions=react-server --outdir=dist --out-extension:.js=.mjs --log-level=warning",
+    "db:migrate:prod": "node dist/migrate.mjs"
   },
   "dependencies": {
     "@opentelemetry/api": "^1.10.0",
@@ -42,6 +44,7 @@
     "@types/react": "^19.2.2",
     "@types/react-dom": "^19.2.2",
     "drizzle-kit": "0.31.10",
+    "esbuild": "0.25.12",
     "tsx": "^4.23.16",
     "typescript": "5.9.3",
     "vitest": "^4.1.10"

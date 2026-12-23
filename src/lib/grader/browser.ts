@@ -82,6 +82,25 @@ const short = (s: string, n = 200) => (s.length > n ? `${s.slice(0, n - 1)}…` 
 export class BrowserProbe implements BrowserRunner {
   constructor(private readonly o: BrowserProbeOptions = {}) {}
 
+  /**
+   * Start Chromium once, with the same sandbox setting as a real run, and
+   * open a blank page. No network. Used by the worker at start-up, so a
+   * server where the browser can't run is noticed at once, not scan by scan.
+   */
+  async selfTest(): Promise<{ ok: true; engine: string } | { ok: false; error: string }> {
+    let browser: import("playwright-core").Browser | null = null;
+    try {
+      const { chromium } = await import("playwright-core");
+      browser = await chromium.launch({ executablePath: this.o.executablePath || undefined, headless: true, chromiumSandbox: process.getuid?.() !== 0, args: BROWSER_ARGS, timeout: 30_000 });
+      await (await browser.newPage()).goto("about:blank");
+      return { ok: true, engine: `chromium ${browser.version()}` };
+    } catch (e) {
+      return { ok: false, error: String((e as Error).message ?? e).split("\n").slice(0, 4).join(" ") };
+    } finally {
+      await browser?.close().catch(() => undefined);
+    }
+  }
+
   async run(homeUrl: string, innerUrls: string[]): Promise<BrowserRun> {
     const out: BrowserRun = { engine: "chromium", pages: [], blocked: [], budgetHit: false, error: null };
     const proxy = new EgressProxy(this.o.egress);
@@ -93,6 +112,9 @@ export class BrowserProbe implements BrowserRunner {
       browser = await chromium.launch({
         executablePath: this.o.executablePath || undefined,
         headless: true,
+        // Playwright turns Chromium's sandbox off unless asked. These are strangers' websites,
+        // so keep it on; only root can't use it (Chromium refuses), as in some dev containers.
+        chromiumSandbox: process.getuid?.() !== 0,
         args: BROWSER_ARGS,
         proxy: { server, bypass: "<-loopback>", username: proxy.username, password: proxy.password },
       });
