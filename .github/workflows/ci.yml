@@ -1,0 +1,68 @@
+# Checks every push and pull request. Nothing is deployed or published from here.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # Actions pinned to release commits (checkout v7.0.1, setup-node v7.2.0).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Chromium for the real-browser tests (Playwright's build for the pinned version)
+        run: npx playwright-core install --with-deps chromium
+      - run: npm run typecheck
+      - run: npm test
+      - name: Migrations match the schema
+        run: |
+          npx drizzle-kit generate
+          if [ -n "$(git status --porcelain drizzle)" ]; then
+            echo "src/lib/db/schema.ts changed without a migration. Run: npm run db:generate"
+            git status --porcelain drizzle
+            exit 1
+          fi
+      - run: npm run build
+      - run: npm run build:worker
+      # Critical only: domutils has high-severity advisories with no cheerio release that
+      # fixes them yet; html-depth.ts guards against them (see README, "Hostile pages").
+      - name: Production packages have no critical advisories
+        run: npm audit --omit=dev --audit-level=critical
+
+  images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build the app, worker and migrate images (not pushed)
+        run: |
+          for t in app worker migrate; do
+            DOCKER_BUILDKIT=1 docker build --target "$t" -t "hivenest/analyzer-$t:ci" .
+          done
+      - name: Worker image starts Chromium sandboxed, as a non-root user
+        run: |
+          docker run --rm --security-opt seccomp=deploy/chromium-seccomp.json --cap-drop ALL --cap-add SYS_CHROOT \
+            --entrypoint node hivenest/analyzer-worker:ci --input-type=module -e '
+            import { chromium } from "playwright-core";
+            const b = await chromium.launch({ chromiumSandbox: true });
+            const p = await b.newPage(); await p.goto("about:blank");
+            console.log("chromium", b.version(), "uid", process.getuid());
+            await b.close();'
