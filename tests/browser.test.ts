@@ -159,7 +159,7 @@ describe("real browser through the proxy", () => {
 
   it("never reaches loopback, private, metadata addresses or other ports", () => {
     expect(secretHits).toBe(0);
-    expect(dialled.every((d) => d.startsWith(`${FAKE_PUBLIC}:`))).toBe(true);
+    expect(dialled.filter((d) => !d.startsWith(`${FAKE_PUBLIC}:`))).toEqual([]);
     // Other ports are refused before any lookup; on ports 80/443 the address rule refuses these.
     for (const b of ["127.0.0.1", "localhost", "::1", "10.0.0.1", "169.254.169.254", "port 8080", `port ${secretPort}`]) expect(run.blocked).toContain(b);
   });
@@ -191,7 +191,7 @@ describe("Lighthouse through the proxy", () => {
   it("never reaches loopback, private, metadata addresses or other ports", () => {
     expect(secretHits).toBe(0);
     expect(dialled.length).toBeGreaterThan(0);
-    expect(dialled.every((d) => d.startsWith(`${FAKE_PUBLIC}:`))).toBe(true);
+    expect(dialled.filter((d) => !d.startsWith(`${FAKE_PUBLIC}:`))).toEqual([]);
     for (const b of ["127.0.0.1", "localhost", "10.0.0.1", "169.254.169.254", "port 8080"]) expect(run.blocked).toContain(b);
   });
 });
