@@ -1,3 +1,4 @@
+import { RULES_VERSION } from "@/lib/grader/grader";
 import { describe, expect, it } from "vitest";
 import { present, widget, watchSummary, UPGRADE_MESSAGE } from "@/lib/service/presenter";
 import type { Report } from "@/lib/grader/types";
@@ -133,6 +134,21 @@ describe("what clients see", () => {
     const out = present(shuffled, "free") as Record<string, any>;
     expect(Object.keys(out.areas)[0]).toBe("speed");
     expect(Object.keys(out.areas)).toEqual(Object.keys(AREAS));
+  });
+
+  it("every report says which rules graded it and what measured it, on both plans", async () => {
+    const r = await report();
+    for (const plan of ["free", "paid"] as const) {
+      const out = present(r, plan) as Record<string, any>;
+      expect(out.provenance).toEqual({
+        report_version: r.version,
+        rules_version: RULES_VERSION,
+        measured_by: { google: r.google.measured, lighthouse_on_our_server: false, real_browser: false },
+      });
+    }
+    // A report stored before the test fields existed reads as "not run", never as missing.
+    const old = { ...r, browser_test: undefined, lighthouse_test: undefined } as Report;
+    expect((present(old, "free") as Record<string, any>).provenance.measured_by).toEqual({ google: r.google.measured, lighthouse_on_our_server: false, real_browser: false });
   });
 
   it("paid: what is wrong, how to fix it, page by page with the home page first", async () => {

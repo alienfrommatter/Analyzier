@@ -27,6 +27,8 @@ The service has **no screens of its own**. People use it through:
 
 Core Identity decides who is calling. Every other service is optional, and the Analyzer keeps working when it isn't set up or is down.
 
+The result contract for CLARUS and other services (fields, versions, states, errors, retention) is in [`RESULT_CONTRACT.md`](RESULT_CONTRACT.md).
+
 | Direction | Service | What happens | How it is protected |
 |---|---|---|---|
 | in | Client Portal, Clarus, AWEN | widget, reports, Watch, first check when an R1 site goes live (`/api/v1/orgs/...`) | Core service key (`X-Service-Principal-Key`, or `Authorization: Bearer hnsp_...`), checked with Core and cached 60 s; scopes `analyzer:read:report`, `analyzer:write:scan`, `analyzer:write:plan` |

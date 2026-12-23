@@ -90,6 +90,17 @@ export function present(report: Report, plan: Plan, extra: Record<string, unknow
     passed,
     google: report.google ?? { measured: false },
     pages_checked: (report.pages_checked ?? []).length,
+    // Which rules graded this report and what measured it (blueprint 14 §9 and §12; RESULT_CONTRACT.md).
+    // Reports stored before rules 2026.12.2 may lack the test fields: those read as not run.
+    provenance: {
+      report_version: report.version ?? 1,
+      rules_version: report.rules_version ?? null,
+      measured_by: {
+        google: Boolean(report.google?.measured),
+        lighthouse_on_our_server: Boolean(report.lighthouse_test?.ran),
+        real_browser: Boolean(report.browser_test?.ran),
+      },
+    },
   };
   if (report.error) out.error = report.error;
 
