@@ -11,7 +11,7 @@ import type { AreaScore, GoogleSummary, PsiResult, Report, SiteData } from "./ty
 
 export const REPORT_VERSION = 2;
 /** Bump when any check, weight, band or cap changes, so stored results stay traceable. */
-export const RULES_VERSION = "2026.12.3";
+export const RULES_VERSION = "2026.12.4";
 
 const ORDER: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, not_measured: 4, pass: 5 };
 

@@ -103,6 +103,8 @@ export interface PageFacts {
   emailText: boolean;
   copyrightYear: number | null;
   ecommerce: boolean;
+  /** Estimated tag nesting. Above MAX_NESTING the page isn't parsed (isHtml stays false). */
+  nesting: number;
 }
 
 /** Google PageSpeed Insights, normalised. */

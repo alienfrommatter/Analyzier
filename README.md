@@ -109,6 +109,11 @@ Every report stores its `rules_version`, so old results are never re-read under 
 
 1. `POST` saves a **queued** scan. This step checks the allowance, refuses non-public addresses, and joins a check that is already running for the same site.
 2. The worker picks up the job. It crawls the site (address re-checked with DNS, connections pinned to the checked address, every redirect re-checked, 3 MB and 20 s limits per page), runs Google PageSpeed, and grades the result.
+   - **Hostile pages.** A page's HTML is untrusted, so before parsing it the worker measures how deeply the page is nested, in one fast pass (`src/lib/grader/html-depth.ts`).
+     - Pages nested deeper than 512 levels, Chromium's own limit, are not parsed. The check `future.sound_structure` names them instead.
+     - Without this, a 30 KB page could crash the parser, and a 3 MB one could hold the worker for minutes. Both HTML parsers available here slow down sharply on deep nesting.
+     - The scan reads tags the way the HTML standard does, so tricks such as quoted `>`, `<div/>`, early-ending comments and HTML inside SVG can't hide nesting. `tests/html-depth.test.ts` compares the scan with the real depth parse5 builds.
+     - The text patterns run on page text (email, street address) have bounded lengths, so long runs of text can't slow them down.
 3. The scan finishes with one of these statuses:
 
 | Status | Meaning |
@@ -132,7 +137,7 @@ It measures:
 - uncaught script errors
 - the site's own files that fail to load
 
-Two checks come from it: `ease.no_errors` and `trust.files_load`. With the browser test the report has 89 checks. Rules version `2026.12.2` added them; `2026.12.3` added the Lighthouse fallback.
+Two checks come from it: `ease.no_errors` and `trust.files_load`. With the browser test the report has 90 checks. Rules version `2026.12.2` added them; `2026.12.3` added the Lighthouse fallback; `2026.12.4` added `future.sound_structure` (below).
 
 **SSRF design (blueprint 14 §10).** The browser has no network of its own:
 - All its traffic goes through a proxy inside the worker (`src/lib/net/egress-proxy.ts`). The proxy:

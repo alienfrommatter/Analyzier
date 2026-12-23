@@ -6,6 +6,7 @@
  * further network requests are made. Page size is capped (MAX_BYTES).
  */
 import * as cheerio from "cheerio";
+import { MAX_NESTING, nestingDepth } from "./html-depth";
 import type { AnyNode, Element } from "domhandler";
 import { createHash } from "node:crypto";
 import type { FetchResult, ImageFact, LinkFact, PageFacts } from "./types";
@@ -61,6 +62,7 @@ export function emptyFacts(fetch: Partial<FetchResult> & { url?: string }): Page
     deprecatedTags: 0, timeTags: 0, wordCount: 0, avgSentenceWords: 0, avgParagraphWords: 0,
     textHash: null, textSample: "", placeholderHits: [], spamHits: [], testimonials: false,
     addressText: false, phoneText: false, emailText: false, copyrightYear: null, ecommerce: false,
+    nesting: 0,
   };
 }
 
@@ -81,6 +83,10 @@ export function parsePage(fetch: FetchResult): PageFacts {
   const html = (fetch.body ?? "").slice(0, MAX_BYTES);
   const page = emptyFacts({ ...fetch, body: html });
   if (html.trim() === "") return page;
+  // Too deep for the parsers to handle safely (and past what browsers will nest): the
+  // future.sound_structure check reports it instead.
+  page.nesting = nestingDepth(html);
+  if (page.nesting > MAX_NESTING) return page;
 
   const url = page.url;
   const host = hostOf(url);
@@ -293,10 +299,12 @@ export function parsePage(fetch: FetchResult): PageFacts {
     page.jsonldTypes.includes("Review") ||
     page.jsonldTypes.includes("AggregateRating");
   page.addressText =
-    /\b\d{1,5}\s+[a-z]+\s+(street|st|road|rd|avenue|ave|drive|dr|lane|ln|boulevard|blvd|way)\b|\bp\.?o\.? box\b/i.test(bodyText) ||
+    /\b\d{1,5}\s{1,5}[a-z]{1,40}\s{1,5}(street|st|road|rd|avenue|ave|drive|dr|lane|ln|boulevard|blvd|way)\b|\bp\.?o\.? box\b/i.test(bodyText) ||
     page.jsonldTypes.includes("PostalAddress");
   page.phoneText = page.telLinks > 0 || /(\+?\d[\d\s().-]{8,}\d)/.test(bodyText);
-  page.emailText = page.mailtoLinks > 0 || /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i.test(bodyText);
+  // Bounded lengths: unbounded runs made this pattern quadratic on long words (a 1 MB page
+  // took minutes). It only runs when there is an "@" at all.
+  page.emailText = page.mailtoLinks > 0 || (bodyText.includes("@") && /[a-z0-9._%+-]{1,64}@[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){0,8}\.[a-z]{2,24}\b/i.test(bodyText));
   const years = [...bodyText.matchAll(/(?:©|copyright)\s*(?:\d{4}\s*[-–]\s*)?(\d{4})/giu)].map((m) => Number(m[1]));
   page.copyrightYear = years.length ? Math.max(...years) : null;
   page.ecommerce =

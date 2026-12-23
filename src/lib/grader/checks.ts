@@ -12,6 +12,7 @@
 import { makeCheck, type Check, type PageNote, type Problem } from "./check";
 import type { BrowserPageMetrics, PageFacts, PsiResult, SiteData } from "./types";
 import { createHash } from "node:crypto";
+import { MAX_NESTING } from "./html-depth";
 
 export const AREAS: Record<string, { label: string; question: string; points: number }> = {
   speed: { label: "Speed", question: "How fast do your pages open, and how quick is it to move between them?", points: 150 },
@@ -884,6 +885,17 @@ export class Checks {
       "Your site still uses outdated building blocks that modern browsers are dropping.",
       `${old} outdated elements found (such as <font>, <center>, <marquee> or Flash).`,
       "Rebuild those parts with a modern theme.");
+
+    // Pages nested past Chromium's limit are not parsed at all (see html-depth.ts), so they
+    // are missing from every other check: this one names them.
+    const served = this.site.pages.filter((p) => p.status === 200 && (p.isHtml || p.nesting > MAX_NESTING));
+    const deep = served.filter((p) => p.nesting > MAX_NESTING);
+    this.add("future", "future.sound_structure", "Pages are built so browsers can read them", 1,
+      served.length ? (deep.length ? 0 : 1) : null, "high",
+      "Some pages are built in a broken way: browsers may show them wrongly, and we could not check them.",
+      `${deep.length} page(s) have code nested more than ${MAX_NESTING} levels deep. Browsers stop at ${MAX_NESTING} and rearrange the rest, so the page may not look as intended. These pages were left out of every other check.`,
+      "This usually comes from tags that are opened but never closed, often from a broken plugin or copied code. Ask your web developer to repair the page's HTML.",
+      deep.slice(0, 25).map((p) => ({ url: p.url, note: `more than ${MAX_NESTING} levels deep` })));
 
     const mp = this.psi("mobile").scores?.performance ?? null;
     const dp = this.psi("desktop").scores?.performance ?? null;
