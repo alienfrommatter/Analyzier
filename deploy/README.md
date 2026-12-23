@@ -101,6 +101,7 @@ The worker opens strangers' websites in Chromium, so it is the most exposed part
 2. **Chromium's own sandbox:** it is kept **on**, which is why the worker runs as `pwuser`, not root. Chromium refuses its sandbox as root. To build the sandbox inside Docker, it needs:
    - `deploy/chromium-seccomp.json`: Docker's own default rules ([moby/profiles](https://github.com/moby/profiles)), plus one rule allowing `clone` and `unshare` for user namespaces. Nothing else is widened.
    - `CAP_SYS_CHROOT`, which is in Docker's defaults. Every other capability is dropped.
+   - Under Docker that is all; no host setting is needed. Running the worker *outside* Docker on Ubuntu 23.10 or later as a normal user also needs `kernel.apparmor_restrict_unprivileged_userns=0`, or Chromium's sandbox won't start. The CI workflow sets this for its tests.
 3. **Container:** read-only files, no new privileges, memory and CPU limits, and `init` to reap Chromium's processes.
 
 - **Start-up check:** at start, the worker launches Chromium once. If that fails, it logs `BROWSER CANNOT START` and reports `browser` unhealthy to Monitoring.

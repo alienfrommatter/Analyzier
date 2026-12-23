@@ -28,6 +28,12 @@ jobs:
       - run: npm ci
       - name: Chromium for the real-browser tests (Playwright's build for the pinned version)
         run: npx playwright-core install --with-deps chromium
+      # Ubuntu 24.04 blocks unprivileged user namespaces through AppArmor, and Chromium's
+      # sandbox needs them. The tests run Chromium sandboxed (as the worker does), so allow
+      # them on this throwaway runner. Under Docker the worker image doesn't need this: the
+      # images job below starts it sandboxed on the same runner type.
+      - name: Allow Chromium's sandbox on the runner
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: npm run typecheck
       - run: npm test
       - name: Migrations match the schema
