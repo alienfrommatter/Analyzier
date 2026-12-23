@@ -30,7 +30,7 @@ Core Identity decides who is calling. Every other service is optional, and the A
 | Direction | Service | What happens | How it is protected |
 |---|---|---|---|
 | in | Client Portal, Clarus, AWEN | widget, reports, Watch, first check when an R1 site goes live (`/api/v1/orgs/...`) | Core service key (`X-Service-Principal-Key`, or `Authorization: Bearer hnsp_...`), checked with Core and cached 60 s; scopes `analyzer:read:report`, `analyzer:write:scan`, `analyzer:write:plan` |
-| in | analyzer-dashboard, Staff CRM | Findings history (`/api/v1/staff/...`) | Core service key, scope `analyzer:read:findings` |
+| in | analyzer-dashboard, Staff CRM | Findings history (`/api/v1/staff/...`) | Core service key, scope `analyzer:read:findings`; from the dashboard **also** a signed-in HiveNest staff member (their Core session in `X-Core-User-Session`) |
 | in | analyzer-dashboard | public check page, for guests and signed-in people (`/api/v1/public/...`) | guests: per-IP rate limit (the IP is hashed); signed in: the person's Core session, sent by the dashboard's server |
 | out | Core Identity | checks service keys (`/v1/auth/service-principals/validate`) and signed-in people (`/v1/auth/me`, their organisations and services) | if Core can't be reached, callers get **503** with `Retry-After`; never a guessed yes |
 | out | Communications | Website Watch alert emails for people who signed up on the public page (portal organisations are told through the Client Portal) | Analyzer's own key, `communications.send`; idempotency key `analyzer-watch-<event id>` |
@@ -41,6 +41,7 @@ Core Identity decides who is calling. Every other service is optional, and the A
 ### What each service's owner sets up
 
 - **Core Identity**
+  - Add the permission `analyzer.findings.view` to the catalogue, and give it to a staff role in the HiveNest organisation. Staff need two-step sign-in. Set that organisation's id as `ANALYZER_STAFF_ORG_ID`.
   - Service principals with keys:
     - `client-portal`: `analyzer:read:report analyzer:write:scan analyzer:write:plan`
     - `clarus` and `awen`: `analyzer:read:report analyzer:write:scan`
@@ -177,7 +178,14 @@ Staff API, read-only, with system scope across all accounts:
 | `GET /api/v1/staff/findings` | The list. Filters: `status` (open, reopened, resolved, unresolved), `severity`, `area`, `search`, `site`, `date_from`, `date_to`, `limit`, `offset` |
 | `GET /api/v1/staff/findings/{id}` | Evidence (hint, detail, fix, pages), history, website and client. Every view is written to the audit log |
 
-The caller needs a Core service key from `staff-crm` or `analyzer-dashboard` with scope `analyzer:read:findings`. A token limited to one organisation is refused.
+The caller needs a Core service key from `staff-crm` or `analyzer-dashboard` with scope `analyzer:read:findings`. A key limited to one organisation is refused.
+
+The dashboard must **also** send the signed-in person's Core session (`X-Core-User-Session`). Staff CRM may send one too, and it is then checked. The Analyzer asks Core whether this person:
+- is active;
+- has **two-step sign-in switched on** (Core then accepts their session only after the code);
+- is an active member of the HiveNest organisation (`ANALYZER_STAFF_ORG_ID`) with a role that holds `ANALYZER_STAFF_PERMISSION` (default `analyzer.findings.view`).
+
+Each refusal says why (`signed_out`, `two_step_required` or `not_staff`), and the dashboard shows that reason. With no organisation set, nobody is staff (`not_configured`). Every finding a person opens is audited as `staff:<their Core id> via service:analyzer-dashboard`.
 
 ## Database accounts and row-level security
 
@@ -236,7 +244,7 @@ The tests use an in-memory PostgreSQL (PGlite) with the real migrations, and mak
 
 ## Not done yet (honest list)
 
-- **Staff sign-in for the Findings screen.** The staff API is protected by a Core service key. The dashboard keeps that key on its server, and its staff view is off unless `ANALYZER_STAFF_VIEW=on`. Signing in individual staff through Core, and per-role permissions (blueprint 14 ANALYZER-S19), aren't built yet. Until they are, switch the view on only where staff alone can reach the dashboard.
+- **The staff permission must be added in Core.** Staff sign in through Core, but Core's permission list is fixed in its code (`app/authorization.py`) and has no Analyzer permission yet. Until Core adds `analyzer.findings.view`, it can't go on a role, so nobody can open the findings view. That's safe, but it needs the Core team. The finer per-role design (blueprint 14 ANALYZER-S19) is still open.
 - **Buying the paid plan.** People sign in through Core, and a Core subscription or entitlement unlocks the paid plan. But Payments is at Phase 1 (no card provider), and nothing yet turns a payment into a Core subscription. That is Storefront, Commerce and Payments work.
 - **Alert emails actually arriving.** The Analyzer hands alerts to Communications correctly, but Communications Phase 1 has no email provider, so it marks them failed (the worker logs this). Portal organisations still get alerts through the Client Portal.
 - **Core JWTs.** Core issues opaque keys and sessions, not signed tokens, so there's nothing to check offline. `CORE_JWKS_URL` stays empty until Core publishes one.

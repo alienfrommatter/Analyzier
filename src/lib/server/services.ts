@@ -15,6 +15,7 @@ import { CoreServiceKeyVerifier } from "../auth/core-service-key";
 import { CoreUserClient } from "../auth/core-user";
 import { ServiceTokenVerifier } from "../auth/service-token";
 import { CrmTaskClient } from "../service/crm-tasks";
+import { CoreStaffClient } from "../auth/core-staff";
 import { allNotifiers, communicationsNotifier, MonitoringReporter } from "../service/hivenest-services";
 import { portalNotifier } from "../service/notifier";
 import { PlanService } from "../service/plans";
@@ -62,7 +63,7 @@ function build() {
   return {
     config: c, db, store, plans, queue, scans, watch, monitoring,
     portalApi: new PortalApi({ tokens, store, scoped, waitForScan, crm: new CrmTaskClient(c.CRM_URL) }),
-    staffApi: new StaffApi({ tokens, store }),
+    staffApi: new StaffApi({ tokens, store, staff: new CoreStaffClient(c.CORE_AUTH_URL, c.ANALYZER_STAFF_ORG_ID, c.ANALYZER_STAFF_PERMISSION) }),
     publicApi: new PublicApi({ store, scoped, guestSecret: c.GUEST_HASH_SECRET, users: new CoreUserClient(c.CORE_AUTH_URL, c.ANALYZER_CORE_SERVICE_CODES) }),
   };
 }

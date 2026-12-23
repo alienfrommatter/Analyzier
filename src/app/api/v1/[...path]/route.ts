@@ -26,7 +26,7 @@ async function handle(req: NextRequest, ctx: Ctx) {
     const r = isPublic
       ? await s.publicApi.handle(req.method, path, clientIp(req, s.config.TRUST_PROXY), body, req.headers.get("authorization"))
       : isStaff
-        ? await s.staffApi.handle(req.method, path, credentialOf(req.headers), req.nextUrl.searchParams)
+        ? await s.staffApi.handle(req.method, path, credentialOf(req.headers), req.nextUrl.searchParams, req.headers.get("x-core-user-session"))
         : await s.portalApi.handle(req.method, path, credentialOf(req.headers), body, false, req.headers.get("x-core-user-session"));
     return json(r.status, r.body, cors);
   } catch (e) {

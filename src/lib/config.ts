@@ -36,6 +36,9 @@ const schema = z.object({
   /** Monitoring service (worker heartbeat and failed checks); empty = off. */
   MONITORING_URL: z.string().default(""),
   MONITORING_COMPONENT_KEY: z.string().default("analyzer"),
+  /** Core organisation id of HiveNest itself: its members with the permission below are staff. Empty = no staff sign-in. */
+  ANALYZER_STAFF_ORG_ID: z.string().default(""),
+  ANALYZER_STAFF_PERMISSION: z.string().regex(/^[a-z_]+(\.[a-z_]+)+$/).default("analyzer.findings.view"),
   /** CRM (Crm-Api) base, for "add this problem to the task list"; empty = off. */
   CRM_URL: z.string().default(""),
   CLIENT_PORTAL_WEBHOOK_URL: z.string().default(""),

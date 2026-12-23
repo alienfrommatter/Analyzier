@@ -42,6 +42,7 @@ What to fill in `deploy/analyzer.env` (each line is explained in `.env.example`)
   - `TRUST_PROXY=1`
   - `PUBLIC_ALLOWED_ORIGINS` (the dashboard's https address)
   - `PAGESPEED_API_KEY` (without it every check is graded at most A)
+  - `ANALYZER_STAFF_ORG_ID` (HiveNest's own Core organisation, for staff sign-in to the findings view)
 - **Connections:**
   - `ANALYZER_SERVICE_KEY` (the Analyzer's own Core key)
   - `COMMUNICATIONS_URL`, `MONITORING_URL` and `CRM_URL`
@@ -62,6 +63,10 @@ docker compose --env-file deploy.env up -d --build
 3. A call to `/api/v1/orgs/<org>/widget` with the portal's real key gives 200, a wrong key gives 401, and no key gives 401.
 4. On the dashboard: check a real public website as a guest. A grade comes back, the pages are listed, and Google and the browser test both ran (the report's "how we tested" section).
 5. Sign in with a real Core account that has the Analyzer service. The plan shows "Full reports, unlimited checks".
+   Then check the findings page:
+   - a staff member with two-step sign-in sees findings;
+   - someone without two-step sign-in, or not in HiveNest's organisation, gets the reason;
+   - the audit log names the person.
 6. Switch Website Watch on for a test site you control, take the site down, and confirm the alert reached Communications.
 7. Run a backup and a restore test (below), and record the result.
 

@@ -98,7 +98,7 @@ describe("the APIs with Core service keys", () => {
 
   it("the staff API accepts a staff key, and refuses the portal's", async () => {
     const s = await services();
-    const api = new StaffApi({ tokens: new ServiceCallers(new CoreServiceKeyVerifier("https://core.test", core.send), null), store: s.store });
+    const api = new StaffApi({ tokens: new ServiceCallers(new CoreServiceKeyVerifier("https://core.test", core.send), null), store: s.store, staff: { check: async () => ({ ok: false, reason: "not_configured" }) } });
     expect((await api.handle("GET", "/staff/findings", staff, new URLSearchParams())).status).toBe(200);
     expect((await api.handle("GET", "/staff/findings", ok, new URLSearchParams())).status).toBe(401);
   });
