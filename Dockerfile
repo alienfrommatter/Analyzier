@@ -2,7 +2,7 @@
 # HiveNest Analyzer images (Stack Standard: Docker Compose, Next.js standalone).
 # One file, three targets:
 #   app      Next.js API (standalone server), port 3000
-#   worker   checks and Website Watch, with Chromium and Lighthouse
+#   worker   checks and Website Watch, with Chromium (sandboxed) and Lighthouse
 #   migrate  applies ./drizzle migrations with the migration account, then exits
 # Every target runs as a non-root user. Nothing secret is baked in: settings come
 # from the environment at run time (see .env.example and deploy/README.md).
@@ -48,14 +48,30 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 CMD ["node", "server.js"]
 
 # ---------------------------------------------------------------- worker
-FROM ${PLAYWRIGHT_IMAGE} AS worker
+# Chromium only: Microsoft's Playwright image (exact version) is just the source of the
+# browser builds; Firefox, WebKit and ffmpeg are dropped. Node 22 as in the other images.
+# The worker never loads Next.js or its image library (see dist/worker.mjs imports): ~470 MB less.
+# Removed in their own stage, because deleting in a later layer would not make the image smaller.
+FROM prod-deps AS worker-deps
+RUN rm -rf node_modules/next node_modules/@next node_modules/@img
+
+FROM ${PLAYWRIGHT_IMAGE} AS browsers
+RUN rm -rf /ms-playwright/firefox-* /ms-playwright/webkit-* /ms-playwright/ffmpeg-*
+
+FROM ubuntu:24.04 AS worker
 ENV NODE_ENV=production PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+COPY --from=deps /usr/local/bin/node /usr/local/bin/node
 WORKDIR /app
-COPY --from=prod-deps /src/node_modules ./node_modules
+COPY --from=worker-deps /src/node_modules ./node_modules
+# Chromium's system libraries and fonts, exactly as Playwright lists them for this Ubuntu.
+RUN node node_modules/playwright-core/cli.js install-deps chromium \
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/*
+COPY --from=browsers /ms-playwright /ms-playwright
 COPY --from=build /src/dist/worker.mjs ./dist/worker.mjs
 COPY package.json ./
-# pwuser comes with the Playwright image. Not root, so Chromium keeps its sandbox
-# (compose.yaml gives it the seccomp profile it needs for that).
+# Not root, so Chromium keeps its sandbox (compose.yaml gives it the seccomp
+# profile and the one capability it needs for that).
+RUN useradd --uid 1001 --create-home --shell /usr/sbin/nologin pwuser
 USER pwuser
 CMD ["node", "--conditions=react-server", "dist/worker.mjs"]
 
