@@ -106,9 +106,10 @@ The worker opens strangers' websites in Chromium, so it is the most exposed part
 
 - **Start-up check:** at start, the worker launches Chromium once. If that fails, it logs `BROWSER CANNOT START` and reports `browser` unhealthy to Monitoring.
 - **Image notes:**
-  - The worker image is about 2 GB, down from 4.4 GB.
+  - The worker image is about 1.4 GB, down from 4.4 GB.
     - It is Ubuntu 24.04 with Node 22, the same version as the other images.
-    - It holds only Chromium, copied from Microsoft's Playwright image for the exact `playwright-core` version. Firefox, WebKit and ffmpeg are left out.
+    - It holds only Chromium's headless shell, copied from Microsoft's Playwright image for the exact `playwright-core` version. Full Chromium, Firefox, WebKit and ffmpeg are left out.
+    - Lighthouse runs on the headless shell too. Full Chrome, even headless, calls Google on its own (account sign-in, push-messaging check-in), and CI caught that traffic going through the proxy.
     - It installs only the system libraries Playwright lists for Chromium.
     - It leaves out Next.js, which the worker never loads.
   - When upgrading `playwright-core`, change `PLAYWRIGHT_IMAGE` in the Dockerfile to the same version.

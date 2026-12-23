@@ -13,8 +13,16 @@
  * Puppeteer page that answers the proxy's per-run credentials
  * (Playwright cannot do that for a tab Lighthouse opens itself).
  *
+ * Browser binary: Playwright's chrome-headless-shell, the same build Playwright's own
+ * headless runs use. Full Chrome, even headless, still calls Google on its own:
+ * CI caught it reaching accounts.google.com (sign-in), android.clients.google.com (push
+ * messaging check-in) and www.google.com through the proxy, on every run. The shell
+ * has none of those services. Full Chrome is only a fallback if the shell is missing.
+ *
  * Used by: grader/crawler.ts (option `lighthouse`), service/scan-service.ts.
  */
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { EgressProxy, type EgressOptions } from "../net/egress-proxy";
 import { BROWSER_ARGS } from "./browser";
 import { normalise } from "./pagespeed";
@@ -28,6 +36,26 @@ export interface LighthouseProbeOptions {
   executablePath?: string;
   egress?: EgressOptions;
   timeoutMs?: number;
+}
+
+/**
+ * Playwright installs chrome-headless-shell next to full Chromium, with the same revision:
+ *   <browsers>/chromium-<rev>/...  and  <browsers>/chromium_headless_shell-<rev>/<platform dir>/<binary>
+ * Playwright has no public call for the shell's path, so derive it; null if it isn't there.
+ */
+export function headlessShellPath(fullChromium: string): string | null {
+  const m = /^(.*)[\\/]chromium-(\d+)[\\/]/.exec(fullChromium);
+  if (!m) return null;
+  const dir = join(m[1], `chromium_headless_shell-${m[2]}`);
+  if (!existsSync(dir)) return null;
+  for (const sub of readdirSync(dir, { withFileTypes: true })) {
+    if (!sub.isDirectory()) continue;
+    for (const bin of ["chrome-headless-shell", "headless_shell", "chrome-headless-shell.exe", "headless_shell.exe"]) {
+      const p = join(dir, sub.name, bin);
+      if (existsSync(p)) return p;
+    }
+  }
+  return null;
 }
 
 export class LighthouseProbe implements LighthouseRunner {
@@ -46,9 +74,10 @@ export class LighthouseProbe implements LighthouseRunner {
         import("lighthouse").then((m) => m.default),
         import("lighthouse/package.json", { with: { type: "json" } }).then((m) => m.default as { version: string }),
       ]);
+      const shell = this.o.executablePath ? null : headlessShellPath(chromium.executablePath());
       browser = await puppeteer.launch({
-        executablePath: this.o.executablePath || chromium.executablePath(),
-        headless: true,
+        executablePath: this.o.executablePath || shell || chromium.executablePath(),
+        headless: shell ? "shell" : true,
         // Chromium refuses to run as root with its sandbox on (containers often run as root).
         args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), `--proxy-server=${server}`, "--proxy-bypass-list=<-loopback>", ...BROWSER_ARGS],
       });

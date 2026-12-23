@@ -56,7 +56,10 @@ FROM prod-deps AS worker-deps
 RUN rm -rf node_modules/next node_modules/@next node_modules/@img
 
 FROM ${PLAYWRIGHT_IMAGE} AS browsers
-RUN rm -rf /ms-playwright/firefox-* /ms-playwright/webkit-* /ms-playwright/ffmpeg-*
+# Only chrome-headless-shell is used (Playwright's headless runs and Lighthouse; see
+# grader/lighthouse.ts), so full Chromium goes too: "chromium-*" doesn't match
+# "chromium_headless_shell-*".
+RUN rm -rf /ms-playwright/firefox-* /ms-playwright/webkit-* /ms-playwright/ffmpeg-* /ms-playwright/chromium-*
 
 FROM ubuntu:24.04 AS worker
 ENV NODE_ENV=production PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
