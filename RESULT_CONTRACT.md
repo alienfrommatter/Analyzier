@@ -36,7 +36,7 @@ The Analyzer owns the original checks and results. CLARUS owns its marketing rat
 
 - `{org}` is the **Core organisation id** (a UUID). The pattern also accepts short legacy ids for the PHP portal, but CLARUS must send the Core UUID.
 - Every result is limited to that organisation, enforced twice: in the code, and by row-level security in PostgreSQL (tests: `tests/rls.test.ts`, `tests/portal-api.test.ts`).
-- **A `clarus` key is not tied to one organisation.** Core service keys carry no organisation, so CLARUS can read any organisation's results, and is trusted to ask only for the clients it serves.
+- **A `clarus` key is not tied to one organisation.** Core service keys carry no organisation, so CLARUS can read any organisation's results, and is trusted to ask only for the clients it serves. **Owner decision (DECISION-008 §2.14, 2026-12-23):** keep it this way for now, and revisit if CLARUS is ever run by someone else.
 - **Reads create accounts.** Reading an organisation the Analyzer hasn't seen before creates an empty account for it. That is harmless, but it isn't free of side effects.
 
 ## 4. Entitlement: what the client's plan unlocks
@@ -50,7 +50,7 @@ Reports are shown at the organisation's **current** plan. Upgrading unlocks the 
 | `by_page` (faults grouped page by page) | no | yes |
 | `locked` (how much is hidden, and an upgrade message) | yes | no |
 
-`plan` in each report says which view was given. **Open question (§16):** should CLARUS always see the paid view?
+`plan` in each report says which view was given. **Owner decision (DECISION-008 §2.12, 2026-12-23):** CLARUS sees what the client's plan allows, never more.
 
 ## 5. Result types
 
@@ -167,7 +167,7 @@ Every error is JSON: `{error, message}`. `message` is plain language, safe to sh
 
 ## 14. Knowing when there is a newer result
 
-- **Version 1 has no push to CLARUS.** To see whether a website has a newer result, poll `GET /orgs/{org}/sites` and compare `checked_at` with the one CLARUS last used. Once an hour is plenty.
+- **Version 1 has no push to CLARUS** (owner decision, DECISION-008 §2.15, 2026-12-23). To see whether a website has a newer result, poll `GET /orgs/{org}/sites` and compare `checked_at` with the one CLARUS last used. Once an hour is plenty.
 - A newer result supersedes, but doesn't change, the older one. Older results stay readable by `scan_id`.
 - Website Watch alerts reach the client by email or message through Communications (template `analyzer.website_watch_alert`), and are readable by any caller through `GET .../alerts`. Nothing is pushed to CLARUS.
 - A "new result" event for CLARUS is possible later, as an addition (§1).
@@ -175,14 +175,14 @@ Every error is JSON: `{error, message}`. `message` is plain language, safe to sh
 ## 15. Retention and deletion
 
 - **Today nothing is deleted.** Checks, reports, findings history and alerts are kept indefinitely. Only rate-limit counters are cleared after a day.
-- That needs an owner decision under South Africa's POPIA (§16). When a retention period is set, results older than it will start answering `404`. CLARUS should keep its own record of which result it used (§7), rather than assume the Analyzer still has it.
+- **Owner decision (DECISION-008 §2.13, 2026-12-23): results are kept for 2 years.** The automatic clean-up isn't built yet. Once it is, results older than 2 years will answer `404`. CLARUS should keep its own record of which result it used (§7), rather than assume the Analyzer still has it.
 
 ## 16. Open items before acceptance
 
 1. The CLARUS owner accepts this contract, or asks for changes.
-2. **Plan view for CLARUS:** should CLARUS always see the paid view? Today it sees what the client's plan allows.
-3. **Retention period** for results (owner, POPIA).
-4. **Organisation-bound keys:** should Core issue per-organisation CLARUS keys? Today one key reaches every organisation (§3).
+2. ~~Plan view for CLARUS~~: decided, the client's own view (§4).
+3. ~~Retention period~~: decided, 2 years (§15). The clean-up job is still to build.
+4. ~~Organisation-bound keys~~: decided, one key for now (§3).
 5. **A real CLARUS test:** run representative requests with CLARUS's own key against a staging Analyzer, including the failure cases (401, 404, partial, failed). That needs the staging server.
 
 ## 17. Tests behind this contract
