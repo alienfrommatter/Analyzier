@@ -2,15 +2,16 @@
  * AWEN / Clarus -> Analyzer: "a client website went live" notification.
  *
  * AWEN builds and deploys R1 client websites, so AWEN is the main caller:
- * call notifyAnalyzerSitePublished() once a deployment has passed its
- * verification (the site is really live). Clarus may use the same helper.
- * Drop this file into the calling app at src/lib/analyzer.ts.
+ * call notifyAnalyzerSitePublished() after EVERY publish, once the deployment
+ * has passed its verification (the site is really live). Clarus may use the
+ * same helper. Drop this file into the calling app at src/lib/analyzer.ts.
+ * Full brief for the AWEN team: AWEN_PUBLISH_BRIEF.md, next to this file.
  *
- * What it does: tells the Analyzer that a client's new website is live. If
- * the client has never had that website checked, the Analyzer runs one free
- * automatic check (it does NOT count toward the client's 10 free checks), so
- * the portal widget can say "Get a report on your current website standing".
- * If the site was already checked, nothing happens.
+ * What it does: tells the Analyzer that a client's website was published.
+ * The Analyzer checks it for free every time (it never counts toward the
+ * client's 10 free checks), switches the client's portal widget on, and
+ * shows the report there about a minute later (DECISION-008 §2.16-2.19).
+ * A publish while a check of that website is running joins that check.
  *
  * Security:
  *  - Server-side only. Never import this into a client component: it reads a

@@ -56,4 +56,5 @@ Website Watch alerts are POSTed to `CLIENT_PORTAL_WEBHOOK_URL` as `website_watch
 - **Known portal problem (portal team, not this folder).** The current PHP portal checks sessions with `POST /v1/auth/me` and reads an `organisation_id` from the answer (`app/Auth/AuthService.php`). Core answers only `GET /v1/auth/me`, and has no `organisation_id` in it. Against the real Core, nobody would count as signed in, so the Website health page couldn't load. The portal needs to:
   - use `GET`;
   - pick the organisation from `GET /v1/organisations`, using Core's organisation id, which the task-list button also needs.
+- `awen-and-clarus/AWEN_PUBLISH_BRIEF.md`: the brief for the AWEN team (what to build, settings, how to test).
 - `awen-and-clarus/analyzer-site-published.ts`: a server-only TypeScript helper. AWEN calls it once a deployment has passed verification and the site is really live. It is fire-and-forget with a 10 s timeout, so publishing never fails because the Analyzer is down.
