@@ -139,7 +139,7 @@ It measures:
 - uncaught script errors
 - the site's own files that fail to load
 
-Two checks come from it: `ease.no_errors` and `trust.files_load`. With the browser test the report has 90 checks. Rules version `2026.12.2` added them; `2026.12.3` added the Lighthouse fallback; `2026.12.4` added `future.sound_structure` (below).
+Two checks come from it: `ease.no_errors` and `trust.files_load`. With the browser test the report has 90 checks. Rules version `2026.12.2` added them; `2026.12.3` added the Lighthouse fallback; `2026.12.4` added `future.sound_structure` (below); `2026.12.5` added our own desktop Lighthouse result.
 
 **SSRF design (blueprint 14 §10).** The browser has no network of its own:
 - All its traffic goes through a proxy inside the worker (`src/lib/net/egress-proxy.ts`). The proxy:
@@ -154,10 +154,12 @@ Two checks come from it: `ease.no_errors` and `trust.files_load`. With the brows
 
 **Lighthouse on our own worker** (`src/lib/grader/lighthouse.ts`) runs only when Google's online PageSpeed test returns no phone result: no key, quota used up, or no answer. It uses the same Chromium, flags and guarded proxy. Puppeteer drives the tab, because it can answer the proxy's login for the tab Lighthouse opens.
 - It has the same mobile settings and categories as PageSpeed. Its result is read the same way, so the Google-based checks can be measured.
+- If Google gave no desktop result either, it then runs a second test with Google's desktop settings (Lighthouse's own `desktopConfig`), in the same browser. That fills in the computer score and the "phones as good as computers" check. It only starts if it can finish by 225 s into the scan (the scan is stopped at 240 s); the phone result is never risked for it.
+- The report's `google` block holds these numbers, with `source: "lighthouse_on_our_server"` (Google's own: `"google"`), so the portal and dashboard can label them.
 - Each detail line says the numbers came from Lighthouse on our own server.
 - It isn't Google's data, so the "no Google data, max A" cap still applies.
-- It starts only if the scan has used less than 140 s, and stops after 75 s.
-- Reports record `lighthouse_test` (ran, engine, error).
+- It starts only if the scan has used less than 140 s. The phone test stops after 75 s, the desktop test after 60 s or at the 225 s mark, whichever is sooner.
+- Reports record `lighthouse_test` (ran, desktop_ran, engine, error).
 
 Settings: `ANALYZER_BROWSER=on|off` (default on), `ANALYZER_LIGHTHOUSE=on|off` (default on; needs the browser) and `ANALYZER_BROWSER_PATH`.
 - The worker needs Chromium: `npx playwright-core install chromium`, or point `ANALYZER_BROWSER_PATH` at an existing install.
@@ -273,5 +275,4 @@ It never deletes accounts, websites, Watch settings, the audit log, or checks st
 - **Buying the paid plan.** People sign in through Core, and a Core subscription or entitlement unlocks the paid plan. But Payments is at Phase 1 (no card provider), and nothing yet turns a payment into a Core subscription. That is Storefront, Commerce and Payments work.
 - **Alert emails actually arriving.** The Analyzer hands alerts to Communications correctly, but Communications Phase 1 has no email provider, so it marks them failed (the worker logs this). Portal organisations still get alerts through the Client Portal.
 - **Core JWTs.** Core issues opaque keys and sessions, not signed tokens, so there's nothing to check offline. `CORE_JWKS_URL` stays empty until Core publishes one.
-- **Lighthouse for desktop.** Our own Lighthouse fills in only the phone result. Desktop scores come from Google only.
 - **Live crawl not exercised here.** The build sandbox has no internet, so real websites weren't fetched. The pipeline was checked end to end against a real PostgreSQL 16 (API, then pg-boss, then worker, then result).

@@ -182,8 +182,9 @@ describe("Lighthouse through the proxy", () => {
   beforeAll(async () => {
     dialled = [];
     secretHits = 0;
-    run = await new LighthouseProbe({ egress: egress() }).run("http://shop.test/");
-  }, 120_000);
+    // Phone, then desktop (the deadline leaves time for it), through the same guarded proxy.
+    run = await new LighthouseProbe({ egress: egress() }).run("http://shop.test/", { desktopDeadline: Date.now() + 200_000 });
+  }, 240_000);
 
   it("produces Google-style scores and timings", () => {
     expect(run.error).toBeNull();
@@ -193,6 +194,19 @@ describe("Lighthouse through the proxy", () => {
     expect(run.result?.metrics.lcpMs).toBeGreaterThan(0);
     expect(Object.keys(run.result?.audits ?? {}).length).toBeGreaterThan(20);
   });
+
+  it("also runs the desktop test, with Google's desktop settings", () => {
+    expect(run.desktopError).toBeNull();
+    expect(run.desktop?.scores.performance).toBeGreaterThan(0);
+    expect(run.desktop?.metrics.lcpMs).toBeGreaterThan(0);
+  });
+
+  it("skips the desktop test when there isn't time, keeping the phone result", async () => {
+    const quick = await new LighthouseProbe({ egress: egress() }).run("http://shop.test/", { desktopDeadline: Date.now() + 1_000 });
+    expect(quick.result?.scores.performance).toBeGreaterThan(0);
+    expect(quick.desktop).toBeNull();
+    expect(quick.desktopError).toMatch(/not enough time/);
+  }, 120_000);
 
   it("never reaches loopback, private, metadata addresses or other ports", () => {
     expect(secretHits).toBe(0);

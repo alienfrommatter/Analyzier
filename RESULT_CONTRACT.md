@@ -2,7 +2,7 @@
 
 **Status:** PROPOSED. It needs acceptance by the CLARUS owner. `31_V1_TASK_FLOW_001_TO_LIVE.md` says: "Define and accept the Analyzer result contract before accepting the CLARUS integration."
 **Covers:** the items in `14_ANALYZER_ARCHITECTURE_BLUEPRINT.md` §12 (hivenest-control), one per section below.
-**Describes:** the code as it is on branch `claude/gifted-ptolemy-m1sbcy` (rules `2026.12.4`, report version 2). Where the code doesn't do something yet, this says so.
+**Describes:** the code as it is on branch `claude/gifted-ptolemy-m1sbcy` (rules `2026.12.5`, report version 2). Where the code doesn't do something yet, this says so.
 
 The Analyzer owns the original checks and results. CLARUS owns its marketing ratings and analysis. CLARUS reads Analyzer results through this contract. It doesn't copy the Analyzer's grade as its own rating, and it never invents a result when the Analyzer can't supply one.
 
@@ -14,7 +14,7 @@ The Analyzer owns the original checks and results. CLARUS owns its marketing rat
 - `/api/v2` is **not** a newer version. It is an alias kept for the PHP Client Portal: the same data, but `POST /scans` waits up to 120 s for the report. New callers use `/api/v1`.
 - **Version fields in every report** (§7):
   - `provenance.report_version`: the shape of the stored report, currently `2`.
-  - `provenance.rules_version`: the grading rules that produced it, for example `2026.12.4`.
+  - `provenance.rules_version`: the grading rules that produced it, for example `2026.12.5`.
   - The same scan always keeps the rules version it was graded with. New rules never regrade old scans.
 - **Compatibility (proposed):**
   - Within `/api/v1` the Analyzer only adds fields and values. Callers must ignore fields they don't know.
@@ -84,7 +84,7 @@ Field by field (`report` in a site report, or the body of `GET /scans/{id}`):
 | `problem_counts` | `fix_now`, `important`, `should_fix`, `nice_to_fix` and `passed` |
 | `problems` | Most damaging first: `{id, area, label, priority, severity, hint}`, plus paid fields (§4) |
 | `passed` | `[{area, label}]` |
-| `google` | `{measured, mobile, desktop, error}`. Google's scores and timings, or our own Lighthouse run when Google's test didn't answer (§7) |
+| `google` | `{measured, source, mobile, desktop, error}`. Google's scores and timings, or our own Lighthouse run (phone, and desktop when there was time) when Google's test didn't answer. `source` says which: `google` or `lighthouse_on_our_server`; reports made before rules `2026.12.5` don't have it (§7) |
 | `pages_checked` | How many pages were looked at (free 5, paid 25 at most) |
 | `provenance` | §7 |
 | `scan_id`, `site_id`, `scan_status` | Present on scan and site reports |
@@ -96,7 +96,7 @@ Field by field (`report` in a site report, or the body of `GET /scans/{id}`):
 ```json
 "provenance": {
   "report_version": 2,
-  "rules_version": "2026.12.4",
+  "rules_version": "2026.12.5",
   "measured_by": { "google": true, "lighthouse_on_our_server": false, "real_browser": true }
 }
 ```

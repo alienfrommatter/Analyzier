@@ -106,9 +106,10 @@ export class Checks {
     const n = this.pages.length;
     return n ? (1 - Math.min(bad, n) / n) ** 2 : null;
   }
-  /** Google's result; on phones, our own Lighthouse run when Google's is missing (same shape). */
+  /** Google's result; our own Lighthouse run (phone, and desktop when it had time) when Google's is missing. */
   private psi(strategy: "mobile" | "desktop"): Partial<PsiResult> {
-    return this.site.pagespeed?.[strategy] ?? (strategy === "mobile" ? this.site.lighthouse?.result : null) ?? {};
+    const own = strategy === "mobile" ? this.site.lighthouse?.result : this.site.lighthouse?.desktop;
+    return this.site.pagespeed?.[strategy] ?? own ?? {};
   }
   /** True when the Google-style numbers come from our own Lighthouse run. */
   private localLh(): boolean {

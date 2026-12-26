@@ -299,11 +299,17 @@ ob_start();
 <div class="card">
     <div class="card-body">
         <h3>Google's own test</h3>
-        <?php $google = $report['google'] ?? []; ?>
-        <?php if (empty($google['measured'])): ?>
+        <?php $google = $report['google'] ?? [];
+              // Our own Lighthouse numbers when Google's online test did not answer (same test, run on HiveNest's server).
+              $ownTest = empty($google['measured']) && (($google['source'] ?? null) === 'lighthouse_on_our_server'); ?>
+        <?php if (empty($google['measured']) && !$ownTest): ?>
             <p class="wh-muted">Google's test did not run this time, so your grade cannot go above A until it does. Check again later.</p>
         <?php else: ?>
+        <?php if ($ownTest): ?>
+        <p class="wh-muted">Google's online test did not answer, so we ran the same test (Google Lighthouse) on our own server. Scores are out of 100; 90 or more is good. Your grade cannot go above A until Google's own test runs.</p>
+        <?php else: ?>
         <p class="wh-muted">Scores out of 100 from Google PageSpeed Insights. 90 or more is good.</p>
+        <?php endif; ?>
         <div class="row">
             <?php foreach (['mobile' => 'On a phone', 'desktop' => 'On a computer'] as $key => $label):
                 $g = $google[$key] ?? null;

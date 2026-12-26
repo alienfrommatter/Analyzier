@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { BrowserRunner } from "@/lib/grader/browser";
 import { SiteCrawler } from "@/lib/grader/crawler";
 import { gradeSite } from "@/lib/grader/grader";
-import type { LighthouseRunner } from "@/lib/grader/lighthouse";
+import type { LighthouseRunner, LighthouseRunOptions } from "@/lib/grader/lighthouse";
 import { normalise, PageSpeedClient } from "@/lib/grader/pagespeed";
 import type { BrowserPageMetrics, BrowserRun } from "@/lib/grader/types";
 import { fakeWeb, goodSite } from "./helpers";
@@ -131,6 +131,37 @@ describe("grading with our own Lighthouse", () => {
     expect(r.google.measured).toBe(true);
     expect(check(r, "speed.google_mobile").detail).toMatch(/^Google gives your site 95\/100/);
     expect(r.lighthouse_test).toMatchObject({ ran: false });
+  });
+
+  it("uses our own desktop result for computers, and the report says who measured", async () => {
+    const opts: (LighthouseRunOptions | undefined)[] = [];
+    const lh: LighthouseRunner = {
+      run: async (_url, o) => (opts.push(o), {
+        engine: "lighthouse test", result: normalise(lhr(0.5, 0.8, 3100)), desktop: normalise(lhr(0.93, 0.8, 1200)), blocked: [], error: null,
+      }),
+    };
+    const r = gradeSite(await crawlWith(lh));
+    expect(typeof opts[0]?.desktopDeadline).toBe("number");
+    expect(check(r, "speed.google_mobile").detail).toContain("50/100 on mobile and 93/100 on computers");
+    expect(check(r, "future.mobile_equal").detail).toBe("Computer speed 93/100 vs phone speed 50/100.");
+    expect(check(r, "future.mobile_equal").severity).not.toBe("not_measured");
+    expect(r.google).toMatchObject({ measured: false, source: "lighthouse_on_our_server" });
+    expect(r.google.mobile?.scores.speed).toBe(50);
+    expect(r.google.desktop?.scores.speed).toBe(93);
+    expect(r.lighthouse_test).toMatchObject({ ran: true, desktop_ran: true });
+  });
+
+  it("without a desktop result, computer checks stay not measured", async () => {
+    const r = gradeSite(await crawlWith(lighthouse()));
+    expect(check(r, "future.mobile_equal").severity).toBe("not_measured");
+    expect(r.google.desktop).toBeNull();
+    expect(r.lighthouse_test).toMatchObject({ ran: true, desktop_ran: false });
+  });
+
+  it("Google's numbers are labelled as Google's", async () => {
+    const google = new PageSpeedClient("key", async () => ({ status: 200, body: JSON.stringify(lhr(0.95, 1, 1200)) }));
+    const r = gradeSite(await crawlWith(lighthouse(), google));
+    expect(r.google).toMatchObject({ measured: true, source: "google" });
   });
 
   it("a Lighthouse failure leaves the Google checks not measured, without failing the scan", async () => {

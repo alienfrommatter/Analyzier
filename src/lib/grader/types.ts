@@ -164,6 +164,10 @@ export interface LighthouseRun {
   engine: string;
   /** Mobile result, in the same shape as Google's. */
   result: PsiResult | null;
+  /** Desktop result (Google's desktop settings), when there was time for it after the phone test. */
+  desktop?: PsiResult | null;
+  /** Why there is no desktop result, if there isn't one. */
+  desktopError?: string | null;
   /** Hosts or ports the proxy refused. */
   blocked: string[];
   error: string | null;
@@ -244,9 +248,12 @@ export interface Report {
   /** Whether the real-browser test ran (older reports do not have it). */
   browser_test?: { ran: boolean; engine: string | null; pages: number; blocked: number; error: string | null };
   /** Whether our own Lighthouse filled in for Google's test (older reports do not have it). */
-  lighthouse_test?: { ran: boolean; engine: string | null; error: string | null };
+  lighthouse_test?: { ran: boolean; desktop_ran?: boolean; engine: string | null; error: string | null };
   google: {
+    /** Google's own online test answered (only this lifts the "no Google data" cap). */
     measured: boolean;
+    /** Who measured mobile/desktop: Google, or Lighthouse on our server when Google did not answer. */
+    source?: "google" | "lighthouse_on_our_server" | null;
     mobile: GoogleSummary | null;
     desktop: GoogleSummary | null;
     error: string | null;

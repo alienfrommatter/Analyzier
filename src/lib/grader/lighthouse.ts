@@ -1,8 +1,10 @@
 /**
  * Google's Lighthouse, run on our own worker, for when Google's online
- * PageSpeed test is unavailable (no key, quota, or no answer). Same engine,
- * mobile settings and four categories as PageSpeed; the result is normalised
- * with pagespeed.ts so the checks read it the same way.
+ * PageSpeed test is unavailable (no key, quota, or no answer). Same engine and
+ * four categories as PageSpeed: first with Google's phone settings, then, if the
+ * check still has time (`desktopDeadline`), with Google's desktop settings
+ * (lighthouse's own desktopConfig), in the same browser. Results are normalised
+ * with pagespeed.ts so the checks read them the same way.
  *
  * It is lab data from our server, not Google's: the "no Google data" grade
  * cap still applies, and the checks say where the numbers came from.
@@ -28,9 +30,19 @@ import { BROWSER_ARGS } from "./browser";
 import { normalise } from "./pagespeed";
 import type { LighthouseRun } from "./types";
 
-export interface LighthouseRunner {
-  run(url: string): Promise<LighthouseRun>;
+export interface LighthouseRunOptions {
+  /** Epoch ms: run the desktop test too, only if it can start 20 s before this and finish by it. */
+  desktopDeadline?: number;
 }
+
+export interface LighthouseRunner {
+  run(url: string, opts?: LighthouseRunOptions): Promise<LighthouseRun>;
+}
+
+/** The desktop test must be able to start this long before the deadline. */
+const DESKTOP_MIN_MS = 20_000;
+/** At most this long for the desktop test. */
+const DESKTOP_MAX_MS = 60_000;
 
 export interface LighthouseProbeOptions {
   executablePath?: string;
@@ -61,8 +73,8 @@ export function headlessShellPath(fullChromium: string): string | null {
 export class LighthouseProbe implements LighthouseRunner {
   constructor(private readonly o: LighthouseProbeOptions = {}) {}
 
-  async run(url: string): Promise<LighthouseRun> {
-    const out: LighthouseRun = { engine: "lighthouse", result: null, blocked: [], error: null };
+  async run(url: string, opts: LighthouseRunOptions = {}): Promise<LighthouseRun> {
+    const out: LighthouseRun = { engine: "lighthouse", result: null, desktop: null, desktopError: null, blocked: [], error: null };
     const proxy = new EgressProxy(this.o.egress);
     let browser: import("puppeteer-core").Browser | null = null;
     let timer: NodeJS.Timeout | undefined;
@@ -81,28 +93,45 @@ export class LighthouseProbe implements LighthouseRunner {
         // Chromium refuses to run as root with its sandbox on (containers often run as root).
         args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), `--proxy-server=${server}`, "--proxy-bypass-list=<-loopback>", ...BROWSER_ARGS],
       });
-      const page = await browser.newPage();
-      await page.authenticate({ username: proxy.username, password: proxy.password });
       out.engine = `lighthouse ${lhPkg.version}`;
-      const work = lighthouse(
-        url,
-        {
-          output: "json",
-          logLevel: "error",
-          onlyCategories: ["performance", "accessibility", "best-practices", "seo"],
-          maxWaitForLoad: 30_000,
-        },
-        undefined,
-        page,
-      );
-      const limit = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("Lighthouse took too long.")), this.o.timeoutMs ?? 75_000);
-      });
-      const r = await Promise.race([work, limit]);
-      const lhr = r?.lhr;
-      if (!lhr) throw new Error("Lighthouse returned no result.");
-      if (lhr.runtimeError) throw new Error(`Lighthouse could not test the page (${lhr.runtimeError.code}).`);
-      out.result = normalise({ lighthouseResult: lhr });
+      const flags = {
+        output: "json" as const,
+        logLevel: "error" as const,
+        onlyCategories: ["performance", "accessibility", "best-practices", "seo"],
+        maxWaitForLoad: 30_000,
+      };
+      // One test on a fresh tab (each test needs its own tab and the proxy's per-run login).
+      const test = async (config: unknown, ms: number) => {
+        const page = await browser!.newPage();
+        await page.authenticate({ username: proxy.username, password: proxy.password });
+        const limit = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("Lighthouse took too long.")), ms);
+        });
+        try {
+          const r = await Promise.race([lighthouse(url, flags, config as never, page), limit]);
+          const lhr = r?.lhr;
+          if (!lhr) throw new Error("Lighthouse returned no result.");
+          if (lhr.runtimeError) throw new Error(`Lighthouse could not test the page (${lhr.runtimeError.code}).`);
+          return normalise({ lighthouseResult: lhr });
+        } finally {
+          clearTimeout(timer);
+          await page.close().catch(() => undefined);
+        }
+      };
+
+      out.result = await test(undefined, this.o.timeoutMs ?? 75_000); // phone (Lighthouse's default settings)
+
+      // Desktop, only if there is time left in the whole check (the phone result is never risked).
+      const left = opts.desktopDeadline === undefined ? 0 : opts.desktopDeadline - Date.now();
+      if (left >= DESKTOP_MIN_MS) {
+        const { desktopConfig } = await import("lighthouse");
+        out.desktop = await test(desktopConfig, Math.min(DESKTOP_MAX_MS, left)).catch((e: Error) => {
+          out.desktopError = (e.message.split("\n")[0] || "Lighthouse failed.").slice(0, 200);
+          return null;
+        });
+      } else {
+        out.desktopError = opts.desktopDeadline === undefined ? "Not asked for." : "Skipped: not enough time left in this check.";
+      }
     } catch (e) {
       out.error = ((e as Error).message.split("\n")[0] || "Lighthouse failed.").slice(0, 200);
     } finally {

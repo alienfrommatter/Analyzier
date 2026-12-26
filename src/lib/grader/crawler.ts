@@ -31,12 +31,14 @@ export interface CrawlerOptions {
   tls?: (host: string) => Promise<TlsInfo>;
   /** Real-browser test (grader/browser.ts), run alongside Google's test. */
   browser?: BrowserRunner | null;
-  /** Our own Lighthouse, used only when Google's mobile result is missing. */
+  /** Our own Lighthouse, used only when Google's mobile result is missing (phone, then desktop if time allows). */
   lighthouse?: LighthouseRunner | null;
 }
 
 /** Lighthouse (up to ~75 s) only starts if the crawl so far took less than this. */
 const LIGHTHOUSE_START_BY_MS = 140_000;
+/** The desktop Lighthouse test must finish by this point (the whole check is stopped at 240 s). */
+const LIGHTHOUSE_DESKTOP_BY_MS = 225_000;
 
 const SKIP_EXT = /\.(pdf|jpe?g|png|gif|webp|avif|svg|ico|zip|rar|mp4|mp3|mov|avi|docx?|xlsx?|pptx?|css|js|xml|txt|json)$/i;
 const SKIP_PATH = /\/(wp-admin|wp-login|cart|checkout|account|login|logout|feed)\b/i;
@@ -180,7 +182,9 @@ export class SiteCrawler {
     if (this.lighthouse && !pagespeed?.mobile) {
       site.lighthouse =
         Date.now() - started < LIGHTHOUSE_START_BY_MS
-          ? await this.lighthouse.run(finalUrl).catch((e: Error) => ({ engine: "lighthouse", result: null, blocked: [], error: e.message.slice(0, 200) }))
+          ? await this.lighthouse
+              .run(finalUrl, { desktopDeadline: pagespeed?.desktop ? undefined : started + LIGHTHOUSE_DESKTOP_BY_MS })
+              .catch((e: Error) => ({ engine: "lighthouse", result: null, blocked: [], error: e.message.slice(0, 200) }))
           : { engine: "lighthouse", result: null, blocked: [], error: "Skipped: not enough time left in this check." };
     }
     return site;

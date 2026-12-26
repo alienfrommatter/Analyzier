@@ -11,7 +11,7 @@ import type { AreaScore, GoogleSummary, PsiResult, Report, SiteData } from "./ty
 
 export const REPORT_VERSION = 2;
 /** Bump when any check, weight, band or cap changes, so stored results stay traceable. */
-export const RULES_VERSION = "2026.12.4";
+export const RULES_VERSION = "2026.12.5";
 
 const ORDER: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, not_measured: 4, pass: 5 };
 
@@ -97,10 +97,12 @@ export function gradeSite(site: SiteData): Report {
     counts,
     checks: sorted,
     pages_checked: site.pages.map((p) => ({ url: p.url, status: p.status, load_ms: p.loadMs })),
+    // Google's numbers, or our own Lighthouse's when Google's test did not answer ("source" says which).
     google: {
       measured: googleMeasured,
-      mobile: googleSummary(site.pagespeed?.mobile),
-      desktop: googleSummary(site.pagespeed?.desktop),
+      source: site.pagespeed?.mobile ? "google" : site.lighthouse?.result ? "lighthouse_on_our_server" : null,
+      mobile: googleSummary(site.pagespeed?.mobile ?? site.lighthouse?.result ?? undefined),
+      desktop: googleSummary(site.pagespeed?.desktop ?? site.lighthouse?.desktop ?? undefined),
       error: site.pagespeed?.error ?? null,
     },
     // Provenance of the real-browser test (internal; the presenter does not pass it on).
@@ -108,7 +110,7 @@ export function gradeSite(site: SiteData): Report {
       ? { ran: !site.browser.error, engine: site.browser.engine, pages: site.browser.pages.length, blocked: site.browser.blocked.length, error: site.browser.error }
       : { ran: false, engine: null, pages: 0, blocked: 0, error: null },
     lighthouse_test: site.lighthouse
-      ? { ran: !!site.lighthouse.result, engine: site.lighthouse.engine, error: site.lighthouse.error }
+      ? { ran: !!site.lighthouse.result, desktop_ran: !!site.lighthouse.desktop, engine: site.lighthouse.engine, error: site.lighthouse.error }
       : { ran: false, engine: null, error: null },
   };
 }
