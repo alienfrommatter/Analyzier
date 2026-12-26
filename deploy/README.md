@@ -11,6 +11,8 @@ The Analyzer runs with Docker Compose on one Ubuntu LTS server (HiveNest Stack S
 
 The **analyzer-dashboard** repo has its own `compose.yaml` and is deployed on its own, on `127.0.0.1:3200`.
 
+**Setting up phase 2 staging?** Start with `PHASE2_CHECKLIST.md`: the decisions and keys needed from each team, in order, and the checks that prove each piece works. This file has the commands.
+
 ## Server checklist (once)
 
 - Ubuntu LTS with Docker Engine and the Compose plugin.

@@ -37,7 +37,7 @@ The result contract for CLARUS and other services (fields, versions, states, err
 | out | Core Identity | checks service keys (`/v1/auth/service-principals/validate`) and signed-in people (`/v1/auth/me`, their organisations and services) | if Core can't be reached, callers get **503** with `Retry-After`; never a guessed yes |
 | out | Communications | Website Watch alert emails for people who signed up on the public page (portal organisations are told through the Client Portal) | Analyzer's own key, `communications.send`; idempotency key `analyzer-watch-<event id>` |
 | out | Monitoring | `scan_engine` and `worker_heartbeat` health | Analyzer's own key, `monitoring.ingest`; never stops a check |
-| out | CRM | "add this problem to our task list" | the **signed-in person's** Core session (CRM only creates tasks for people); the finding keeps the task id, so it can't be added twice |
+| out | CRM | "add this problem to our task list"; and, for AWEN websites, a task for each "Fix now" problem automatically (`CRM_AUTO_TASKS`, off until CRM accepts service keys: FOLLOWUP-022) | "add" uses the **signed-in person's** Core session; automatic tasks use the Analyzer's own key. The finding keeps the task id, so it can't be added twice |
 | none | Payments | — | the Analyzer never takes money. A purchase becomes a Core subscription (service code `analyzer`) or the entitlement `analyzer.unlimited`, and the Analyzer reads that from Core |
 
 ### What each service's owner sets up
