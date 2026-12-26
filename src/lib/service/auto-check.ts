@@ -11,8 +11,8 @@
  *      page read it from the API); this notice lets it tell the client at once.
  *      Only the free-plan view is sent (labels and hints), never page-by-page faults.
  *   2. Staff CRM: each open "Fix now" (critical) problem becomes a CRM task, made
- *      with the Analyzer's Core service key. Off until CRM accepts service keys
- *      on its task route (CRM_AUTO_TASKS=true); see crm-tasks.ts.
+ *      through CRM's Analyzer intake route with the Analyzer's Core service key
+ *      (CRM_AUTO_TASKS, on by default); see crm-tasks.ts.
  *
  * Only for checks triggered by a publish (auto_first, auto_publish) that
  * finished with a report (done, partial), and only for Core organisations.

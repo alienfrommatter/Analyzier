@@ -45,10 +45,10 @@ const schema = z.object({
   CRM_URL: z.string().default(""),
   /**
    * "on": "Fix now" problems on websites AWEN publishes become staff CRM tasks automatically,
-   * made with ANALYZER_SERVICE_KEY (DECISION-008 §2.19). Leave "off" until CRM accepts
-   * service keys on its task route (hivenest-control FOLLOWUP for CRM).
+   * through CRM's Analyzer intake route with ANALYZER_SERVICE_KEY (scope crm.task.from_finding)
+   * (DECISION-008 §2.19). Does nothing until CRM_URL and ANALYZER_SERVICE_KEY are set.
    */
-  CRM_AUTO_TASKS: z.enum(["on", "off"]).default("off").transform((v) => v === "on"),
+  CRM_AUTO_TASKS: z.enum(["on", "off"]).default("on").transform((v) => v === "on"),
   CLIENT_PORTAL_WEBHOOK_URL: z.string().default(""),
   ANALYZER_PORTAL_TOKEN: z.string().default(""),
   /** Browser origins allowed to call the public scanner API (e.g. the analyzer-dashboard). */

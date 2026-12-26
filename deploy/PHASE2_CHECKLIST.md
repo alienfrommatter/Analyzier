@@ -21,7 +21,7 @@ Keep every key in the secret store or `deploy/analyzer.env` (mode 600). Never pu
 | Infrastructure | The staging server (Ubuntu LTS, Docker), two DNS names (API and dashboard), TLS | `deploy/README.md` "Server checklist" |
 | Google Cloud owner | A PageSpeed Insights API key | `PAGESPEED_API_KEY` |
 | **Core** | The Core address | `CORE_AUTH_URL` |
-| Core | A service key for the **Analyzer itself** (principal `analyzer`), for calling Communications, Monitoring and CRM | `ANALYZER_SERVICE_KEY` |
+| Core | A service key for the **Analyzer itself** (principal `analyzer`), for calling Communications, Monitoring and CRM. For CRM it needs the scope `crm.task.from_finding` | `ANALYZER_SERVICE_KEY` |
 | Core | A service key for **Client Portal** (`analyzer:read:report`, `analyzer:write:scan`, `analyzer:write:plan`) | Given to the portal team, not the Analyzer |
 | Core | A service key for **AWEN** (`analyzer:write:scan`) | Given to the AWEN team (`ANALYZER_SERVICE_TOKEN`) |
 | Core | One service key for **CLARUS** (`analyzer:read:report`), for all clients (DECISION-008 §2.14) | Given to the CLARUS team |
@@ -29,7 +29,7 @@ Keep every key in the secret store or `deploy/analyzer.env` (mode 600). Never pu
 | Client Portal | The address of its receiver for Analyzer events, and a shared token | `CLIENT_PORTAL_WEBHOOK_URL`, `ANALYZER_PORTAL_TOKEN` |
 | Communications | Its address, and a template for Website Watch alerts | `COMMUNICATIONS_URL`, `ANALYZER_ALERT_TEMPLATE` |
 | Monitoring | Its address, and a component key | `MONITORING_URL`, `MONITORING_COMPONENT_KEY` |
-| CRM | Its address. Later, word that its task route accepts service keys | `CRM_URL`; then `CRM_AUTO_TASKS=on` |
+| CRM | Its address, and each client organisation set up in CRM | `CRM_URL` |
 
 A connection that isn't ready yet can stay empty: that part is switched off, and the rest still works.
 
@@ -66,8 +66,8 @@ A connection that isn't ready yet can stay empty: that part is switched off, and
 - [ ] Publish it again: a new check runs, and the client's free-check count doesn't change.
 - [ ] With the Analyzer stopped, an AWEN publish still succeeds.
 
-### CRM tasks (needs CRM, FOLLOWUP-022 §1)
-- [ ] With `CRM_AUTO_TASKS=on`, a website with a "Fix now" problem gets one CRM task. It doesn't get a second one on the next publish.
+### CRM tasks (needs CRM's address and the key's CRM scope)
+- [ ] A website with a "Fix now" problem gets one CRM task (worker log: `[auto-check] ... 1 CRM task(s)`). It doesn't get a second one on the next publish.
 - [ ] "Add to our task list" from the portal creates a task for the signed-in person.
 
 ### CLARUS (needs the CLARUS owner to accept `RESULT_CONTRACT.md`)

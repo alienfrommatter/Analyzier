@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { findings } from "@/lib/db/schema";
 import { AutoCheckFollowUp } from "@/lib/service/auto-check";
-import { CrmTaskClient } from "@/lib/service/crm-tasks";
+import { CrmTaskClient, findingUuid } from "@/lib/service/crm-tasks";
 import type { ScanTrigger } from "@/lib/service/store";
 import { services } from "./helpers";
 
@@ -94,16 +94,24 @@ describe("after an automatic check: \"Fix now\" problems become staff CRM tasks"
     const { s, scan, site } = await checked();
     await s.db.update(findings).set({ severity: "high" }).where(eq(findings.siteId, site.id)); // start with no Fix-now problems
     const findingId = await makeCritical(s, site.id);
-    const crmCalls = recorder(201, { id: TASK_ID });
+    const crmCalls = recorder(201, { task: { id: TASK_ID }, analyzer_finding_id: "x" });
     const crm = { client: new CrmTaskClient("https://crm.test", crmCalls.send), serviceKey: "hnsp_analyzer_key" };
     const f = new AutoCheckFollowUp({ store: s.store, portal: noPortal, crm });
 
     expect(await f.handle(scan)).toEqual({ portal: "skipped", crmTasks: 1 });
     expect(crmCalls.calls).toHaveLength(1);
-    expect(crmCalls.calls[0].url).toBe(`https://crm.test/v1/crm/organisations/${ORG}/tasks`);
+    // CRM's Analyzer intake route (Crm-Api app/crm_inbound_api.py), as the Analyzer itself.
+    expect(crmCalls.calls[0].url).toBe("https://crm.test/v1/crm/api/tasks/from-finding");
     expect(crmCalls.calls[0].headers["X-Service-Principal-Key"]).toBe("hnsp_analyzer_key");
+    expect(crmCalls.calls[0].headers["X-Organisation-ID"]).toBe(ORG);
     expect(crmCalls.calls[0].headers.Authorization).toBeUndefined();
-    expect(crmCalls.calls[0].body).toMatchObject({ priority: "urgent", source_type: "analyzer_finding" });
+    // CRM refuses unknown fields, so the body has exactly its fields.
+    const body = crmCalls.calls[0].body as Record<string, unknown>;
+    expect(Object.keys(body).sort()).toEqual(["analyzer_finding_id", "analyzer_finding_type", "description", "priority", "severity", "title"]);
+    expect(body).toMatchObject({ priority: "urgent", severity: "critical" });
+    const [critical] = await s.db.select().from(findings).where(eq(findings.id, findingId));
+    expect(body.analyzer_finding_id).toBe(findingUuid(findingId));
+    expect(body.analyzer_finding_type).toBe(critical.checkId);
     const [row] = await s.db.select().from(findings).where(eq(findings.id, findingId));
     expect(row.crmTaskId).toBe(TASK_ID);
 
@@ -117,12 +125,12 @@ describe("after an automatic check: \"Fix now\" problems become staff CRM tasks"
     await s.db.update(findings).set({ severity: "high" }).where(eq(findings.siteId, site.id));
     await makeCritical(s, site.id); // exactly one Fix-now problem; the rest are "Important"
 
-    // Switched off (the default until CRM accepts service keys): no calls at all.
+    // Switched off: no calls at all.
     const off = recorder(201, { id: TASK_ID });
     expect((await new AutoCheckFollowUp({ store: s.store, portal: noPortal, crm: null, send: off.send }).handle(scan)).crmTasks).toBe(0);
     expect(off.calls).toHaveLength(0);
 
-    // CRM refuses (today's CRM has no service keys on this route): released, so it is tried again next time.
+    // CRM refuses (e.g. the Analyzer's key lacks crm.task.from_finding): released, so it is tried again next time.
     const refused = recorder(403, { detail: "Not authenticated" });
     const f = new AutoCheckFollowUp({ store: s.store, portal: noPortal, crm: { client: new CrmTaskClient("https://crm.test", refused.send), serviceKey: "k" } });
     expect((await f.handle(scan)).crmTasks).toBe(0);
@@ -137,5 +145,14 @@ describe("after an automatic check: \"Fix now\" problems become staff CRM tasks"
     const f = new AutoCheckFollowUp({ store: s.store, portal: noPortal, crm: { client: new CrmTaskClient("https://crm.test", crmCalls.send), serviceKey: "k" } });
     expect((await f.handle(scan)).crmTasks).toBe(0);
     expect(crmCalls.calls).toHaveLength(0);
+  });
+});
+
+describe("finding ids as UUIDs for CRM", () => {
+  it("are valid version 5 UUIDs, the same every time for a finding, and different between findings", () => {
+    const a = findingUuid(42);
+    expect(a).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(findingUuid(42)).toBe(a);
+    expect(findingUuid(43)).not.toBe(a);
   });
 });

@@ -48,7 +48,11 @@ Website Watch alerts are POSTed to `CLIENT_PORTAL_WEBHOOK_URL` as `website_watch
    - Only the free-plan view is sent: labels and hints, never the faults page by page.
    - The same check always has the same `event_id`, so drop repeats.
    - **The portal doesn't receive this yet.** It needs a receiver that shows the client "Your website has been checked: grade B". Until it has one, the client sees the report the next time they open the portal.
-4. **Staff CRM.** Each open "Fix now" problem becomes a CRM task, made with the Analyzer's own service key (`X-Service-Principal-Key`), never twice for the same problem. **This is off (`CRM_AUTO_TASKS=off`) until CRM accepts service keys** on `POST /v1/crm/organisations/{core_org}/tasks`. Today that route only accepts a signed-in person. Turn it on once CRM does; problems found before then get their tasks on the next publish check.
+4. **Staff CRM.** Each open "Fix now" problem becomes a CRM task, never twice for the same problem. It goes to CRM's Analyzer intake route, `POST /v1/crm/api/tasks/from-finding` (Crm-Api `app/crm_inbound_api.py`, and the same route in its TypeScript rebuild):
+   - sent with the Analyzer's own Core service key (`X-Service-Principal-Key`), which needs the scope `crm.task.from_finding`;
+   - `X-Organisation-ID` is the client's Core organisation UUID;
+   - the body is `{analyzer_finding_id, analyzer_finding_type, severity, title, description, priority: "urgent"}`. `analyzer_finding_id` is a fixed UUID made from the finding's number (`findingUuid()`, UUID v5).
+   It's on by default (`CRM_AUTO_TASKS=on`) and needs `CRM_URL` and `ANALYZER_SERVICE_KEY`. If CRM refuses, the problem is tried again at the next publish check.
 
 ## Drop-ins in this folder
 
