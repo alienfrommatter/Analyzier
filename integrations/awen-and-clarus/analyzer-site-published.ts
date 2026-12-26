@@ -41,7 +41,7 @@ export interface SitePublishedInput {
 }
 
 export type SitePublishedResult =
-  | { ok: true; status: "scan_started" | "already_checked" }
+  | { ok: true; status: "scan_started" | "check_in_progress" }
   | { ok: false; reason: string };
 
 const ORG_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -77,7 +77,8 @@ export async function notifyAnalyzerSitePublished(input: SitePublishedInput): Pr
     });
     if (res.status === 202 || res.status === 200) {
       const data = (await res.json().catch(() => ({}))) as { status?: string };
-      return { ok: true, status: data.status === "already_checked" ? "already_checked" : "scan_started" };
+      // Every publish is checked; a publish while a check is still running joins that check.
+      return { ok: true, status: data.status === "check_in_progress" ? "check_in_progress" : "scan_started" };
     }
     return { ok: false, reason: `Analyzer answered ${res.status}` };
   } catch (err) {

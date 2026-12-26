@@ -249,6 +249,14 @@ The tests use an in-memory PostgreSQL (PGlite) with the real migrations, and mak
 - the guarded browser proxy, real Chromium and real Lighthouse (no route to loopback, private or metadata addresses or other ports; budget; credentials), and grading from browser results
 - the findings history (open, worse/better, resolved only on a conclusive pass, reopened, safe replays) and the staff API (who may call, filters, literal search, audit)
 
+## Websites AWEN builds
+
+Every time AWEN publishes a client website, the Analyzer checks it for free (DECISION-008 §2.16–2.19).
+- The client sees the report in their Client Portal straight away. Their widget is switched on for them, and the portal is sent `analyzer.report_ready`.
+- "Fix now" problems become staff CRM tasks, once CRM accepts service keys (`CRM_AUTO_TASKS`).
+
+Details: `integrations/README.md`; code: `src/lib/service/auto-check.ts`.
+
 ## Keeping results (2 years)
 
 Once a day the worker deletes results older than `ANALYZER_RETENTION_DAYS` (default 730 days, the owner's decision in DECISION-008 §2.13):

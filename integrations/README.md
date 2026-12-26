@@ -7,7 +7,7 @@ The Analyzer is a service with no screens of its own. Other HiveNest apps talk t
 | Caller | Principal name | Scopes | Uses |
 |---|---|---|---|
 | Client Portal | `client-portal` | `analyzer:read:report analyzer:write:scan analyzer:write:plan` | widget, reports, checks, Website Watch, telling the Analyzer the org's package |
-| AWEN (builds and deploys R1 client websites) | `awen` | `analyzer:write:scan` | "this client website is now live" → one free automatic check |
+| AWEN (builds and deploys R1 client websites) | `awen` | `analyzer:write:scan` | "this client website was published" → a free automatic check, every publish |
 | Clarus | `clarus` | `analyzer:read:report analyzer:write:scan` | the same event, and reading results through the API (Clarus keeps its own ratings) |
 
 Every refused key gets the same `401`, and the reason is logged only in the Analyzer.
@@ -16,7 +16,7 @@ Every refused key gets the same `401`, and the reason is logged only in the Anal
 
 | Method and path | What it does |
 |---|---|
-| `POST /events/site-published` `{org, url, site_ref?, kind?, display_name?}` | First check of a new client website. It is free and doesn't count toward the 10. Returns `202 scan_started` (with `scan_id`), or `200 already_checked`. |
+| `POST /events/site-published` `{org, url, site_ref?, kind?, display_name?}` | AWEN published a client website. **Every publish is checked**: the first is the free first check, and later ones re-check the changed website. None count toward the 10. It also switches the client's widget on, so the report shows straight away with no "Get a report" step. Returns `202 scan_started` (with `scan_id`), or `202 check_in_progress` when a check of that website is already running; that check is shared, not repeated. |
 | `GET /orgs/{org}/widget` | The dashboard widget. Before activation it shows "Get a report on your current website standing". |
 | `POST /orgs/{org}/activate` | The client switched the widget on. |
 | `GET /orgs/{org}/sites` | Websites with their grade and Website Watch status. |
@@ -31,6 +31,24 @@ Every refused key gets the same `401`, and the reason is logged only in the Anal
 `partial` means the website opened but Google's PageSpeed test didn't come back, so the result is incomplete and the grade is capped.
 
 Website Watch alerts are POSTed to `CLIENT_PORTAL_WEBHOOK_URL` as `website_watch.alert` with an `event_id`, so the portal can ignore duplicates.
+
+## When AWEN publishes a website (DECISION-008 §2.16–2.19)
+
+1. AWEN calls `POST /events/site-published` (helper: `awen-and-clarus/analyzer-site-published.ts`).
+2. The Analyzer checks the website in the background, in about a minute, for free.
+3. **Client Portal.** The widget and Website health page show the new report on their next load, because they read it from the API. The Analyzer also POSTs to `CLIENT_PORTAL_WEBHOOK_URL`, `Authorization: Bearer {ANALYZER_PORTAL_TOKEN}`:
+   ```json
+   { "event": "analyzer.report_ready", "event_id": "analyzer-report-123", "org": "<core org id>",
+     "site_id": 7, "site_url": "https://example.co.za/", "scan_id": 123, "trigger": "auto_first",
+     "checked_at": "2026-12-26T10:00:00.000Z", "grade": "B", "grade_meaning": "...", "points": 712, "max_points": 1000,
+     "problem_counts": { "fix_now": 1, "important": 4, "should_fix": 6, "nice_to_fix": 2 },
+     "top_problems": [ { "label": "...", "hint": "...", "priority": "Fix now" } ], "sent_at": "..." }
+   ```
+   - `trigger` is `auto_first` for the first publish, then `auto_publish`.
+   - Only the free-plan view is sent: labels and hints, never the faults page by page.
+   - The same check always has the same `event_id`, so drop repeats.
+   - **The portal doesn't receive this yet.** It needs a receiver that shows the client "Your website has been checked: grade B". Until it has one, the client sees the report the next time they open the portal.
+4. **Staff CRM.** Each open "Fix now" problem becomes a CRM task, made with the Analyzer's own service key (`X-Service-Principal-Key`), never twice for the same problem. **This is off (`CRM_AUTO_TASKS=off`) until CRM accepts service keys** on `POST /v1/crm/organisations/{core_org}/tasks`. Today that route only accepts a signed-in person. Turn it on once CRM does; problems found before then get their tasks on the next publish check.
 
 ## Drop-ins in this folder
 

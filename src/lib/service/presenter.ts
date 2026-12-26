@@ -113,7 +113,7 @@ export function present(report: Report, plan: Plan, extra: Record<string, unknow
 }
 
 /** Small summary for the client-portal dashboard widget. */
-export function widget(latest: Scan | null, activated: boolean, allowance: Allowance, watch: Watch | null) {
+export function widget(latest: Scan | null, activated: boolean, allowance: Allowance, watch: Watch | null, checking = false) {
   if (!activated) {
     return {
       state: "not_activated",
@@ -124,11 +124,15 @@ export function widget(latest: Scan | null, activated: boolean, allowance: Allow
   }
   const r = latest?.report as Report | null | undefined;
   if (!latest || !r) {
-    return { state: "no_report", headline: "Your website has not been checked yet", body: "Run your first check to see your grade.", button: "Check my website", allowance };
+    // "checking" keeps state no_report, so portal pages that only know the three states still show it.
+    if (checking) return { state: "no_report", checking: true, headline: "Your website is being checked", body: "Your report will be ready in about a minute. Refresh this page to see it.", button: "See progress", allowance };
+    return { state: "no_report", checking: false, headline: "Your website has not been checked yet", body: "Run your first check to see your grade.", button: "Check my website", allowance };
   }
   const first = (r.checks ?? []).find((c) => isProblem(c.severity));
   return {
     state: "ready",
+    /** A newer check is running (for example after a new publish); this grade is from the last one. */
+    checking,
     grade: r.grade,
     grade_meaning: r.grade_meaning,
     points: r.points,

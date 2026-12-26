@@ -15,6 +15,7 @@ import { CoreServiceKeyVerifier } from "../auth/core-service-key";
 import { CoreUserClient } from "../auth/core-user";
 import { ServiceTokenVerifier } from "../auth/service-token";
 import { CrmTaskClient } from "../service/crm-tasks";
+import { AutoCheckFollowUp } from "../service/auto-check";
 import { CoreStaffClient } from "../auth/core-staff";
 import { allNotifiers, communicationsNotifier, MonitoringReporter } from "../service/hivenest-services";
 import { portalNotifier } from "../service/notifier";
@@ -60,9 +61,16 @@ function build() {
     }
     return store.scanById(scanId);
   };
+  const crm = new CrmTaskClient(c.CRM_URL);
+  // After an automatic check of an AWEN website: report to the portal, "Fix now" problems to CRM.
+  const autoCheck = new AutoCheckFollowUp({
+    store,
+    portal: { url: c.CLIENT_PORTAL_WEBHOOK_URL, token: c.ANALYZER_PORTAL_TOKEN },
+    crm: c.CRM_AUTO_TASKS && crm.enabled && c.ANALYZER_SERVICE_KEY ? { client: crm, serviceKey: c.ANALYZER_SERVICE_KEY } : null,
+  });
   return {
-    config: c, db, store, plans, queue, scans, watch, monitoring,
-    portalApi: new PortalApi({ tokens, store, scoped, waitForScan, crm: new CrmTaskClient(c.CRM_URL) }),
+    config: c, db, store, plans, queue, scans, watch, monitoring, autoCheck,
+    portalApi: new PortalApi({ tokens, store, scoped, waitForScan, crm }),
     staffApi: new StaffApi({ tokens, store, staff: new CoreStaffClient(c.CORE_AUTH_URL, c.ANALYZER_STAFF_ORG_ID, c.ANALYZER_STAFF_PERMISSION) }),
     publicApi: new PublicApi({ store, scoped, guestSecret: c.GUEST_HASH_SECRET, users: new CoreUserClient(c.CORE_AUTH_URL, c.ANALYZER_CORE_SERVICE_CODES) }),
   };

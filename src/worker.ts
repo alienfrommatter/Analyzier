@@ -32,6 +32,14 @@ async function main() {
     try {
       const scan = await s.scans.run(Number(job.data.scanId));
       if (scan?.status === "done" || scan?.status === "partial") await s.monitoring.report("scan_engine", "healthy");
+      // A website AWEN published: send the report to the client's portal and "Fix now" problems to CRM.
+      // Failures here are logged, never retried as a new check (the report is already saved).
+      try {
+        const f = await s.autoCheck.handle(scan);
+        if (f.portal !== "skipped" || f.crmTasks) console.info(`[auto-check] scan ${scan?.id}: portal ${f.portal}, ${f.crmTasks} CRM task(s)`);
+      } catch (e) {
+        console.error("[auto-check] follow-up failed:", e instanceof Error ? e.message : "unknown");
+      }
     } catch (e) {
       // An unexpected failure (not a site that could not be reached): tell Monitoring, then let the queue retry.
       await s.monitoring.report("scan_engine", "unhealthy");

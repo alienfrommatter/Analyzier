@@ -53,7 +53,7 @@ export const scans = pgTable(
     id: bigserial("id", { mode: "number" }).primaryKey(),
     siteId: bigint("site_id", { mode: "number" }).notNull().references(() => sites.id, { onDelete: "cascade" }),
     accountId: bigint("account_id", { mode: "number" }).notNull().references(() => accounts.id, { onDelete: "cascade" }),
-    /** manual | api | auto_first */
+    /** manual | api | auto_first | auto_publish */
     trigger: varchar("scan_trigger", { length: 16 }).notNull(),
     countsTowardLimit: boolean("counts_toward_limit").notNull().default(true),
     planAtScan: varchar("plan_at_scan", { length: 16 }).notNull(),

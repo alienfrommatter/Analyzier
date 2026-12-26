@@ -37,7 +37,8 @@ export interface FindingRow extends Finding {
   accountRef: string;
   accountName: string | null;
 }
-export type ScanTrigger = "manual" | "api" | "auto_first";
+/** auto_publish: AWEN published the website again (DECISION-008 §2.18: checked on every publish). */
+export type ScanTrigger = "manual" | "api" | "auto_first" | "auto_publish";
 export type ScanStatus = "queued" | "running" | "done" | "partial" | "failed" | "blocked" | "timed_out";
 /** Scans that hold (or used) a place in the free allowance. Queued/running count too,
  *  so sending many requests at once cannot get past the limit (blueprint 14 §11.2). */

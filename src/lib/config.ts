@@ -43,6 +43,12 @@ const schema = z.object({
   ANALYZER_STAFF_PERMISSION: z.string().regex(/^[a-z_]+(\.[a-z_]+)+$/).default("analyzer.findings.view"),
   /** CRM (Crm-Api) base, for "add this problem to the task list"; empty = off. */
   CRM_URL: z.string().default(""),
+  /**
+   * "on": "Fix now" problems on websites AWEN publishes become staff CRM tasks automatically,
+   * made with ANALYZER_SERVICE_KEY (DECISION-008 §2.19). Leave "off" until CRM accepts
+   * service keys on its task route (hivenest-control FOLLOWUP for CRM).
+   */
+  CRM_AUTO_TASKS: z.enum(["on", "off"]).default("off").transform((v) => v === "on"),
   CLIENT_PORTAL_WEBHOOK_URL: z.string().default(""),
   ANALYZER_PORTAL_TOKEN: z.string().default(""),
   /** Browser origins allowed to call the public scanner API (e.g. the analyzer-dashboard). */

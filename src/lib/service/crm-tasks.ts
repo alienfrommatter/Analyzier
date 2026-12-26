@@ -9,7 +9,14 @@
  * Core that they belong to the organisation and may create tasks
  * (organisation.update), and applies its own approval policy.
  *
- * Used by: api/portal-api.ts (POST /orgs/{org}/sites/{id}/findings/{check}/crm-task).
+ * Automatic tasks (DECISION-008 §2.19: "Fix now" problems on websites AWEN
+ * publishes) have no signed-in person, so they send the Analyzer's own Core
+ * service key in X-Service-Principal-Key instead. CRM does not accept that on
+ * this route yet (its service_auth.py exists but no route uses it), so the
+ * automatic path stays off (CRM_AUTO_TASKS=false) until CRM adds it.
+ *
+ * Used by: api/portal-api.ts (POST /orgs/{org}/sites/{id}/findings/{check}/crm-task),
+ *          service/auto-check.ts (automatic tasks).
  */
 import type { Finding, Site } from "../db/schema";
 
@@ -30,7 +37,8 @@ export class CrmTaskClient {
     return !!this.crmUrl;
   }
 
-  async create(org: string, session: string, finding: Finding, site: Site): Promise<CrmResult> {
+  /** `who`: the signed-in person's Core session, or the Analyzer's service key for automatic tasks. */
+  async create(org: string, who: { session: string } | { serviceKey: string }, finding: Finding, site: Site): Promise<CrmResult> {
     const body = {
       title: `Website: ${finding.label}`.slice(0, 200),
       description: [
@@ -42,11 +50,12 @@ export class CrmTaskClient {
       priority: PRIORITY[finding.severity] ?? "normal",
       source_type: "analyzer_finding",
     };
+    const auth: Record<string, string> = "session" in who ? { Authorization: `Bearer ${who.session}` } : { "X-Service-Principal-Key": who.serviceKey };
     let res: Response;
     try {
       res = await this.send(`${this.crmUrl.replace(/\/+$/, "")}/v1/crm/organisations/${org}/tasks`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${session}`, "Content-Type": "application/json", Accept: "application/json" },
+        headers: { ...auth, "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(15_000),
       });

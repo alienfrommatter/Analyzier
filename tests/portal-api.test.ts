@@ -63,18 +63,32 @@ describe("portal API: tenant isolation", () => {
 });
 
 describe("portal API: the client journey", () => {
-  it("AWEN publishes a client website: first check is queued once, free, then already_checked", async () => {
+  it("AWEN publishes a client website: checked every publish, free, and the report shows straight away", async () => {
     const t = await tok("awen", W);
+    const read = await tok("client-portal", R);
     const first = await api.handle("POST", "/events/site-published", t, { org: "acme", url: "https://example.co.za", site_ref: "awen-site-9" });
     expect(first.status).toBe(202);
     expect(first.body).toMatchObject({ status: "scan_started" });
-    await s.scans.run((first.body as { scan_id: number }).scan_id);
+    const firstId = (first.body as { scan_id: number }).scan_id;
+    // No "Get a report" step: the widget is on and says the website is being checked.
+    expect((await api.handle("GET", "/orgs/acme/widget", read, null)).body).toMatchObject({ state: "no_report", checking: true, site_url: "https://example.co.za/" });
+    // Publishing again while that check runs joins it instead of starting another.
+    const joined = await api.handle("POST", "/events/site-published", t, { org: "acme", url: "example.co.za" });
+    expect(joined.body).toMatchObject({ status: "check_in_progress", scan_id: firstId });
+    await s.scans.run(firstId);
+    expect((await api.handle("GET", "/orgs/acme/widget", read, null)).body).toMatchObject({ state: "ready", checking: false });
+
+    // A later publish (minutes or seconds later) is checked again, as "auto_publish".
     const again = await api.handle("POST", "/events/site-published", t, { org: "acme", url: "example.co.za" });
-    expect(again.body).toMatchObject({ status: "already_checked" });
-    const w = await api.handle("GET", "/orgs/acme/widget", await tok("client-portal", R), null);
-    expect(w.body).toMatchObject({ state: "not_activated", site_url: "https://example.co.za/" });
+    expect(again.body).toMatchObject({ status: "scan_started" });
+    const againId = (again.body as { scan_id: number }).scan_id;
+    expect(againId).not.toBe(firstId);
+    expect((await s.store.scanById(againId))?.trigger).toBe("auto_publish");
+    expect((await api.handle("GET", "/orgs/acme/widget", read, null)).body).toMatchObject({ state: "ready", checking: true });
+    await s.scans.run(againId);
+
     const acct = await s.store.account("org:acme");
-    expect((await s.plans.allowance(acct)).used).toBe(0); // the first check was a gift
+    expect((await s.plans.allowance(acct)).used).toBe(0); // checks of HiveNest-built websites are free
   });
 
   it("rejects a bad site-published body", async () => {

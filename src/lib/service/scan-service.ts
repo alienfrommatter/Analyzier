@@ -8,7 +8,8 @@
  * Triggers and whether they use up the free allowance:
  *   manual      a person pressed "check my website"         counts
  *   api         another HiveNest service asked for a check   counts
- *   auto_first  first check after a site is built/published  free (a gift)
+ *   auto_first    first check after a site is built/published  free (a gift)
+ *   auto_publish  AWEN published the site again                free (DECISION-008 §2.18)
  * A check on a site we could not open, or a blocked address, never counts.
  *
  * Called by: api/portal-api.ts, api/public-api.ts, src/worker.ts.
@@ -71,6 +72,11 @@ export interface ScanOptions {
   externalSiteRef?: string | null;
   /** Provenance: "user", "guest", "service:awen"... */
   requestedBy?: string;
+  /**
+   * false: never hand back a recently finished check (still joins one in progress).
+   * For a new publish, whose content may have just changed. Default true.
+   */
+  reuseFinished?: boolean;
 }
 
 export class ScanService {
@@ -102,7 +108,7 @@ export class ScanService {
       if (newest && IN_FLIGHT.includes(newest.status as ScanStatus) && age < IN_FLIGHT_SECONDS * 1000) {
         return { ok: true, plan, scan: newest, site: known, reused: true };
       }
-      const last = await this.store.latestScan(known.id);
+      const last = opts.reuseFinished === false ? null : await this.store.latestScan(known.id);
       if (last && Date.now() - last.createdAt.getTime() < MIN_GAP_SECONDS * 1000) {
         return { ok: true, plan, scan: last, site: known, reused: true };
       }

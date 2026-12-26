@@ -61,7 +61,7 @@ Reports are shown at the organisation's **current** plan. Upgrading unlocks the 
 | `GET /orgs/{org}/scans/{id}` | One check: its state (§8), and the report once there is one. |
 | `GET /orgs/{org}/sites/{id}/alerts` | Up to 50 Website Watch alerts: `{id, kind, severity, url, message, details, created_at, acknowledged_at}`. |
 | `POST /orgs/{org}/scans` `{url}` | Starts a check. Answers `202` with `scan_id`; poll `GET /scans/{id}`. |
-| `POST /events/site-published` `{org, url, site_ref?, kind?, display_name?}` | The free automatic first check of a new website. Answers `202 scan_started` or `200 already_checked`. |
+| `POST /events/site-published` `{org, url, site_ref?, kind?, display_name?}` | A free automatic check, run on **every** publish (DECISION-008 §2.18). Answers `202 scan_started`, or `202 check_in_progress` when that website is already being checked. |
 
 **Important:** a check CLARUS starts with `POST /scans` uses one of the client's 10 free checks. The answer is `402 limit_reached` once they're used up. Prefer reading existing results; start a check only when the client has asked for one.
 

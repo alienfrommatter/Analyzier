@@ -175,7 +175,7 @@ export class PortalApi {
     });
     if ("done" in step1) return step1.done;
 
-    const r = await crm.create(org, session, step1.finding, step1.site);
+    const r = await crm.create(org, { session }, step1.finding, step1.site);
     return this.d.store.forAccount(account.id, async (store) => {
       if (!r.ok) {
         if (r.release) await store.linkCrmTask(step1.finding.id, null);
@@ -215,18 +215,30 @@ export class PortalApi {
     }
     const account = await this.d.store.account(`org:${b.org}`, { kind: b.kind ?? "business", source: caller.service, displayName: b.display_name });
 
+    // Every publish is checked (DECISION-008 §2.18): the first one is the free first check,
+    // later ones re-check the changed site. Both are free. A check already running for the
+    // site is joined, so rapid re-publishing never stacks up checks.
     return this.d.store.forAccount(account.id, async (store) => {
       const c = this.d.scoped(store);
       const known = await c.store.siteByHost(account.id, host);
-      if (known && (await c.store.latestScan(known.id))) return { status: 200, body: { status: "already_checked", site_id: known.id } };
-      const r = await c.scans.request(account, b.url, "auto_first", {
-        via: `${caller.service}_site_published`, externalSiteRef: b.site_ref ?? null, requestedBy: `service:${caller.service}`,
+      const trigger = known && (await c.store.latestScan(known.id)) ? "auto_publish" : "auto_first";
+      const r = await c.scans.request(account, b.url, trigger, {
+        via: `${caller.service}_site_published`, externalSiteRef: b.site_ref ?? null, requestedBy: `service:${caller.service}`, reuseFinished: false,
       });
       if (!r.ok) return { status: 422, body: { error: r.code, message: r.error } };
-      await c.store.audit({ accountId: account.id, actor: `service:${caller.service}`, action: "scan.auto_first", target: `site:${r.site.id}`, after: { scan_id: r.scan.id } });
+      // Show the report straight away (DECISION-008 §2.17): no "Get a report" step for websites HiveNest built.
+      const fresh = await c.store.accountById(account.id);
+      if (fresh && fresh.widgetActivatedAt === null) {
+        await c.store.updateAccount(account.id, { widgetActivatedAt: new Date() });
+        await c.store.audit({ accountId: account.id, actor: `service:${caller.service}`, action: "widget.activate", target: `site:${r.site.id}`, after: { reason: "site_published" } });
+      }
+      if (!r.reused) await c.store.audit({ accountId: account.id, actor: `service:${caller.service}`, action: `scan.${trigger}`, target: `site:${r.site.id}`, after: { scan_id: r.scan.id } });
       return {
         status: 202,
-        body: { status: "scan_started", scan_id: r.scan.id, site_id: r.site.id, message: "We are checking the new website. The result appears in the portal in about a minute." },
+        body: {
+          status: r.reused ? "check_in_progress" : "scan_started", scan_id: r.scan.id, site_id: r.site.id,
+          message: "We are checking the website. The report appears in the client portal in about a minute.",
+        },
       };
     });
   }
@@ -235,7 +247,9 @@ export class PortalApi {
     const sites = await c.store.sites(account.id);
     const primary = sites[0] ?? null;
     const latest = primary ? await c.store.latestScan(primary.id) : null;
-    const w = widget(latest, account.widgetActivatedAt !== null, await c.plans.allowance(account), primary ? await c.store.watch(primary.id) : null);
+    const newest = primary ? await c.store.newestScan(primary.id) : null;
+    const checking = !!newest && (newest.status === "queued" || newest.status === "running");
+    const w = widget(latest, account.widgetActivatedAt !== null, await c.plans.allowance(account), primary ? await c.store.watch(primary.id) : null, checking);
     return { ...w, site_id: primary?.id ?? null, site_url: primary?.url ?? null, plan: c.plans.plan(account) };
   }
 
